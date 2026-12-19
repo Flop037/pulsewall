@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -43,8 +43,13 @@ public partial class SettingsWindow : Window
             LayoutPreview();
         };
         _demo.Tick += (_, _) => DemoFrame();
-        Loaded += (_, _) => _demo.Start();
-        Closed += (_, _) => _demo.Stop();
+        // The live preview only animates while you're using this window. Left open behind other
+        // windows (or minimized) it would keep drawing 30 times a second for nobody.
+        Loaded += (_, _) => { DemoFrame(); SetPreviewRunning(IsActive); };
+        Activated += (_, _) => SetPreviewRunning(true);
+        Deactivated += (_, _) => SetPreviewRunning(false);
+        StateChanged += (_, _) => SetPreviewRunning(WindowState != WindowState.Minimized && IsActive);
+        Closed += (_, _) => SetPreviewRunning(false);
 
         WireControls();
         Reload();
@@ -825,6 +830,12 @@ public partial class SettingsWindow : Window
             PreviewVisualizer.Height = h * (mid ? 0.8 : 0.55);
             PreviewVisualizer.VerticalAlignment = mid ? VerticalAlignment.Center : VerticalAlignment.Bottom;
         }
+    }
+
+    void SetPreviewRunning(bool running)
+    {
+        if (running) _demo.Start(); else _demo.Stop();
+        PreviewBackdrop.SetRunning(running);
     }
 
     /// <summary>A made-up but music-like signal: a falling spectrum, drifting bumps and a kick drum.</summary>
