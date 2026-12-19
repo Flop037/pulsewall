@@ -1,0 +1,41 @@
+<Window x:Class="Pulsewall.Settings.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pulsewall settings" Width="440" SizeToContent="Height"
+        ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        ThemeMode="Dark">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,20,24,24">
+            <TextBlock Text="Pulsewall" FontSize="26" FontWeight="SemiBold" />
+            <TextBlock Text="Live bars on your wallpaper." Opacity="0.7" Margin="0,2,0,18" />
+
+            <TextBlock Text="Colour" FontWeight="SemiBold" Margin="0,0,0,8" />
+            <WrapPanel x:Name="Swatches" Margin="0,0,0,8" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+                <TextBlock Text="Custom hex" VerticalAlignment="Center" Margin="0,0,10,0" Opacity="0.8" />
+                <TextBox x:Name="HexBox" Width="120" MaxLength="7" />
+            </StackPanel>
+
+            <TextBlock x:Name="BarCountLabel" FontWeight="SemiBold" />
+            <Slider x:Name="BarCountSlider" Minimum="16" Maximum="128" TickFrequency="8"
+                    IsSnapToTickEnabled="True" Margin="0,4,0,14" />
+
+            <TextBlock x:Name="HeightLabel" FontWeight="SemiBold" />
+            <Slider x:Name="HeightSlider" Minimum="8" Maximum="70" Margin="0,4,0,14" />
+
+            <TextBlock x:Name="SensitivityLabel" FontWeight="SemiBold" />
+            <Slider x:Name="SensitivitySlider" Minimum="0.3" Maximum="4" Margin="0,4,0,18" />
+
+            <CheckBox x:Name="ShowNowPlayingBox" Content="Show now playing (title, artist, cover)" Margin="0,0,0,10" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+                <TextBlock Text="Card position" VerticalAlignment="Center" Margin="0,0,10,0" Opacity="0.8" />
+                <ComboBox x:Name="CornerBox" Width="160" />
+            </StackPanel>
+
+            <CheckBox x:Name="PausedBox" Content="Pause visualizer" Margin="0,0,0,18" />
+
+            <TextBlock TextWrapping="Wrap" Opacity="0.55" FontSize="12"
+                       Text="Audio is analysed live in memory. Nothing is recorded or sent anywhere." />
+        </StackPanel>
+    </ScrollViewer>
+</Window>

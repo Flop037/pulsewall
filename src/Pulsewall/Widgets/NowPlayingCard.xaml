@@ -1,0 +1,27 @@
+<UserControl x:Class="Pulsewall.Widgets.NowPlayingCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Opacity="0" MaxWidth="460">
+    <Border CornerRadius="16" Padding="14" Background="#8C0E0F12">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="CoverFrame" Width="84" Height="84" CornerRadius="10" Background="#33FFFFFF">
+                <Border.Clip>
+                    <RectangleGeometry Rect="0,0,84,84" RadiusX="10" RadiusY="10" />
+                </Border.Clip>
+                <Image x:Name="Cover" Stretch="UniformToFill" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="16,0,6,0" VerticalAlignment="Center">
+                <TextBlock x:Name="Status" Text="NOW PLAYING" FontSize="11" FontWeight="SemiBold"
+                           Foreground="#99FFFFFF" Margin="0,0,0,4" />
+                <TextBlock x:Name="TitleText" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="21"
+                           FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="ArtistText" FontSize="15" Foreground="#CCFFFFFF" Margin="0,2,0,0"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

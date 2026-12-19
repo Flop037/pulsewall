@@ -1,0 +1,20 @@
+<Window x:Class="Pulsewall.Wallpaper.WallpaperWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:render="clr-namespace:Pulsewall.Render"
+        xmlns:widgets="clr-namespace:Pulsewall.Widgets"
+        Title="Pulsewall wallpaper"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False"
+        Focusable="False" IsHitTestVisible="False"
+        Left="0" Top="0" Width="800" Height="600"
+        Background="Black">
+    <Grid x:Name="Root">
+        <!-- We paint the user's own wallpaper underneath, so the bars sit on top of it. -->
+        <Image x:Name="BackgroundImage" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+        <Grid x:Name="Stage">
+            <render:BarsVisualizer x:Name="Visualizer" VerticalAlignment="Bottom" Height="200" />
+            <widgets:NowPlayingCard x:Name="NowPlaying" Margin="56" />
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Pulsewall.Core/Pulsewall.Core.csproj" />
+    <Project Path="src/Pulsewall/Pulsewall.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Pulsewall.Tests/Pulsewall.Tests.csproj" />
+  </Folder>
+</Solution>
