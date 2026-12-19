@@ -194,6 +194,10 @@
                         <CheckBox x:Name="AutostartBox" Content="Start with Windows" Margin="0,0,0,10" />
                         <CheckBox x:Name="AutoPauseBox" Content="Pause a screen while a full-screen game or video covers it" Margin="0,0,0,10" />
                         <CheckBox x:Name="PausedBox" Content="Pause visualizer" />
+                        <TextBlock Text="TURN OFF" Style="{StaticResource Group}" />
+                        <TextBlock Text="Closes Pulsewall completely: the wallpaper, widgets and tray icon. To start it again, open Pulsewall.exe (or restart the PC if &quot;Start with Windows&quot; is on)."
+                                   Opacity="0.6" TextWrapping="Wrap" Margin="0,0,0,10" MaxWidth="520" HorizontalAlignment="Left" />
+                        <Button x:Name="QuitButton" Content="Quit Pulsewall" HorizontalAlignment="Left" Padding="16,6" />
                     </StackPanel>
                 </Grid>
             </ScrollViewer>

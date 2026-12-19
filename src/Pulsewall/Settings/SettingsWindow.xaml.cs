@@ -30,6 +30,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         _s = settings;
         _changed = changed;
+        QuitButton.Click += (_, _) => Application.Current.Shutdown();
 
         Nav.ItemsSource = Pages;
         Nav.SelectionChanged += (_, _) => ShowPage(Nav.SelectedIndex);
