@@ -156,8 +156,10 @@
                         <CheckBox x:Name="ShowClockBox" Content="Show clock" Margin="0,0,0,10" />
                         <WrapPanel x:Name="ClockChoices" />
                         <CheckBox x:Name="Use24hBox" Content="24-hour time" Margin="0,10,0,0" />
+                        <StackPanel x:Name="ClockScaleRow" Margin="0,10,0,0" />
                         <TextBlock Text="NOW PLAYING" Style="{StaticResource Group}" />
                         <CheckBox x:Name="ShowNowPlayingBox" Content="Show title, artist and cover of what's playing" />
+                        <StackPanel x:Name="CardScaleRow" Margin="0,10,0,0" />
                         <TextBlock Text="ADD A WIDGET" Style="{StaticResource Group}" />
                         <WrapPanel x:Name="AddWidgetButtons" />
                         <TextBlock Text="YOUR WIDGETS" Style="{StaticResource Group}" />

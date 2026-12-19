@@ -1,4 +1,4 @@
-﻿using Pulsewall.Core;
+using Pulsewall.Core;
 
 namespace Pulsewall.Tests;
 
@@ -542,4 +542,95 @@ public class ColourAndBuilderTests
         Assert.Equal("CPU 42% no battery Good morning", WidgetText.Expand("CPU {cpu} {battery} {greeting}", v, c));
         Assert.Equal("{unknown}", WidgetText.Expand("{unknown}", v, c));
     }
+}
+
+public class ConnectedWidgetTests
+{
+    const string Ics = """
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:a
+DTSTART;TZID=Europe/Berlin:20261221T170000
+SUMMARY:Team sync\, room 2
+END:VEVENT
+BEGIN:VEVENT
+UID:b
+DTSTART;VALUE=DATE:20261224
+SUMMARY:Christmas Eve
+END:VEVENT
+BEGIN:VEVENT
+UID:c
+DTSTART;TZID=Europe/Berlin:20261201T080000
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE
+EXDATE;TZID=Europe/Berlin:20261223T080000
+SUMMARY:Gym
+END:VEVENT
+BEGIN:VEVENT
+UID:d
+DTSTART:20261220T100000Z
+SUMMARY:Cancelled thing
+STATUS:CANCELLED
+END:VEVENT
+BEGIN:VEVENT
+UID:e
+DTSTART;TZID=Europe/Berlin:20251101T090000
+RRULE:FREQ=DAILY;COUNT=3
+SUMMARY:Long over
+END:VEVENT
+END:VCALENDAR
+""";
+
+    [Fact]
+    public void Ics_UpcomingEvents_InOrder()
+    {
+        // Compare in Berlin wall time so the test passes on any PC time zone.
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+        DateTime W(int d, int h) => TimeZoneInfo.ConvertTime(new DateTime(2026, 12, d, h, 0, 0), tz, TimeZoneInfo.Local);
+        var now = W(19, 12);
+        var list = Ical.Upcoming(Ics, now, days: 10, max: 10);
+        Assert.Equal(["Gym", "Team sync, room 2", "Christmas Eve", "Gym"], list.Select(e => e.Title));
+        Assert.Equal(W(21, 8), list[0].Start);          // Monday gym
+        Assert.Equal(W(21, 17), list[1].Start);
+        Assert.True(list[2].AllDay);
+        Assert.Equal(W(28, 8), list[3].Start);          // Wednesday 23rd is excluded
+    }
+
+    [Fact]
+    public void Ics_MonthlyNthWeekday()
+    {
+        var occ = Ical.Occurrences(new DateTime(2026, 1, 9, 18, 0, 0), "FREQ=MONTHLY;BYDAY=2FR;COUNT=3", DateTime.MaxValue).ToList();
+        Assert.Equal([new DateTime(2026, 1, 9, 18, 0, 0), new DateTime(2026, 2, 13, 18, 0, 0), new DateTime(2026, 3, 13, 18, 0, 0)], occ);
+    }
+
+    [Fact]
+    public void Weather_ParsesOpenMeteo()
+    {
+        const string json = """{"current":{"temperature_2m":-1.4,"weather_code":71,"wind_speed_10m":12.5,"is_day":0},"daily":{"time":["2026-12-19","2026-12-20"],"weather_code":[71,3],"temperature_2m_max":[0.5,2.0],"temperature_2m_min":[-3.0,-1.0]}}""";
+        var w = Weather.ParseForecast(json);
+        Assert.Equal(-1.4, w.Temperature);
+        Assert.False(w.IsDay);
+        Assert.Equal(2, w.Days.Count);
+        Assert.Equal("Snow", Weather.Describe(w.Code));
+        var place = Weather.ParsePlace("""{"results":[{"name":"Berlin","latitude":52.52,"longitude":13.41,"country":"Germany"}]}""");
+        Assert.Equal("Berlin, Germany", place!.Name);
+        Assert.Null(Weather.ParsePlace("""{"generationtime_ms":0.5}"""));
+    }
+
+    [Fact]
+    public void LauncherAndPlayer_AreInteractive()
+    {
+        Assert.True(WidgetKind.Launcher.IsInteractive());
+        Assert.True(WidgetKind.Player.IsInteractive());
+        Assert.False(WidgetKind.Weather.IsInteractive());
+    }
+}
+
+public class ScaleTests
+{
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(0.2, 0.5)]
+    [InlineData(1.37, 1.37)]
+    [InlineData(5, 2)]
+    public void Scale_IsKeptBetweenHalfAndDouble(double input, double expected) => Assert.Equal(expected, AppSettings.ClampScale(input));
 }

@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Pulsewall.Core;
+using Pulsewall.Widgets;
 using Pulsewall.Render;
 using WinForms = System.Windows.Forms;
 
@@ -92,8 +93,147 @@ public partial class SettingsWindow : Window
         AutoPauseBox.IsChecked = _s.AutoPauseFullscreen;
         PausedBox.IsChecked = _s.Paused;
         BuildExtrasPage();
+        BuildScaleRows();
         _loading = false;
         Refresh();
+    }
+
+    // ---------------- Sizes ----------------
+
+    /// <summary>"Size" slider, 50–200%.</summary>
+    FrameworkElement ScaleSlider(double value, Action<double> apply)
+    {
+        var label = new TextBlock { Text = $"Size {value * 100:0}%", Width = 80, Opacity = 0.75, VerticalAlignment = VerticalAlignment.Center };
+        var slider = new Slider { Minimum = 0.5, Maximum = 2, Value = value, Width = 140, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        slider.ValueChanged += (_, e) =>
+        {
+            double v = Math.Round(e.NewValue / 0.05) * 0.05;
+            label.Text = $"Size {v * 100:0}%";
+            Set(() => apply(Math.Round(v, 2)));
+        };
+        return new StackPanel { Orientation = Orientation.Horizontal, Children = { label, slider } };
+    }
+
+    void BuildScaleRows()
+    {
+        ClockScaleRow.Children.Clear();
+        ClockScaleRow.Children.Add(ScaleSlider(_s.ClockScale, v => _s.ClockScale = v));
+        CardScaleRow.Children.Clear();
+        CardScaleRow.Children.Add(ScaleSlider(_s.CardScale, v => _s.CardScale = v));
+    }
+
+    // ---------------- Connected widgets ----------------
+
+    FrameworkElement Hint(string text) => new TextBlock { Text = text, Opacity = 0.6, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left };
+
+    /// <summary>The launcher's apps as icons (click to remove), plus a searchable list of installed apps to add.</summary>
+    FrameworkElement BuildLauncherEditor(WidgetItem item)
+    {
+        var root = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var chosen = new WrapPanel();
+        foreach (var app in item.Apps)
+        {
+            var icon = AppCatalog.Icon(app.Target, 64);
+            var b = new Button
+            {
+                ToolTip = $"{app.Name}: click to remove", Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(4),
+                Content = icon != null ? new Image { Source = icon, Width = 32, Height = 32 } : new TextBlock { Text = app.Name, Margin = new Thickness(6, 4, 6, 4) },
+            };
+            b.Click += (_, _) => { Set(() => item.Apps.Remove(app)); BuildExtrasList(); };
+            chosen.Children.Add(b);
+        }
+        if (item.Apps.Count == 0) chosen.Children.Add(new TextBlock { Text = "No apps yet.", Opacity = 0.6, Margin = new Thickness(0, 0, 0, 6) });
+        root.Children.Add(chosen);
+
+        var card = new CheckBox { Content = "Card behind the icons", IsChecked = item.Card, Margin = new Thickness(0, 2, 0, 8) };
+        card.Click += (_, _) => Set(() => item.Card = card.IsChecked == true);
+        root.Children.Add(card);
+
+        var search = new TextBox { Width = 260, HorizontalAlignment = HorizontalAlignment.Left, ToolTip = "Search your apps" };
+        var results = new ListBox { Height = 180, Width = 360, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+        void Fill()
+        {
+            var q = search.Text.Trim();
+            results.ItemsSource = AppCatalog.All()
+                .Where(a => q.Length == 0 || a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase))
+                .Where(a => !item.Apps.Any(x => x.Target == a.Target))
+                .Take(200).ToList();
+        }
+        results.DisplayMemberPath = nameof(LaunchApp.Name);
+        results.MouseDoubleClick += (_, _) => AddSelected();
+        results.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) AddSelected(); };
+        void AddSelected()
+        {
+            if (results.SelectedItem is not LaunchApp app || item.Apps.Count >= 16) return;
+            Set(() => item.Apps.Add(app));
+            BuildExtrasList();
+        }
+        search.TextChanged += (_, _) => Fill();
+        var add = new Button { Content = "Add app", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 4, 12, 4) };
+        add.Click += (_, _) => AddSelected();
+        var browse = new Button { Content = "Browse for a program…", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 4, 12, 4) };
+        browse.Click += (_, _) =>
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Programs and shortcuts|*.exe;*.lnk" };
+            if (dlg.ShowDialog(this) != true || item.Apps.Count >= 16) return;
+            Set(() => item.Apps.Add(new LaunchApp(System.IO.Path.GetFileNameWithoutExtension(dlg.FileName), dlg.FileName)));
+            BuildExtrasList();
+        };
+        root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { search, add, browse } });
+        root.Children.Add(results);
+        root.Children.Add(Hint("Type to search, then double-click an app to add it (up to 16). Click an icon above to remove it. On the desktop, click an icon to open the app."));
+        // Listing apps takes a moment the first time, so do it after the page has drawn.
+        Dispatcher.InvokeAsync(Fill, System.Windows.Threading.DispatcherPriority.Background);
+        return root;
+    }
+
+    FrameworkElement BuildEventsEditor(WidgetItem item)
+    {
+        var root = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var box = new PasswordBox { Width = 420, HorizontalAlignment = HorizontalAlignment.Left, Password = item.Url };
+        var status = new TextBlock { Opacity = 0.75, FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
+        void Check() => status.Text = item.Url.Length == 0 ? "" : Feeds.CalendarUrl(item.Url) != null ? "✓ Link saved" : "That doesn't look like an https or webcal link";
+        box.PasswordChanged += (_, _) => { Set(() => item.Url = box.Password.Trim()); Check(); };
+        Check();
+        root.Children.Add(new TextBlock { Text = "Calendar's iCal link (.ics)", Opacity = 0.85, Margin = new Thickness(0, 0, 0, 4) });
+        root.Children.Add(box);
+        root.Children.Add(status);
+        root.Children.Add(Hint("Google Calendar: open calendar.google.com on a computer → Settings → your calendar → \"Integrate calendar\" → copy \"Secret address in iCal format\". " +
+                               "Outlook: Settings → Calendar → Shared calendars → Publish a calendar → ICS link. Apple iCloud: share the calendar as Public and copy the link. " +
+                               "The link is like a password: it stays only on this PC and is hidden here. Pulsewall reads it every 15 minutes and never changes your calendar."));
+        return root;
+    }
+
+    FrameworkElement BuildWeatherEditor(WidgetItem item)
+    {
+        var root = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var city = new TextBox { Width = 220, Text = item.Place.Split(',')[0] };
+        var find = new Button { Content = "Find", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(14, 4, 14, 4) };
+        var status = new TextBlock { Opacity = 0.75, FontSize = 12, Margin = new Thickness(0, 4, 0, 0), Text = item.Place.Length > 0 ? $"Showing: {item.Place}" : "" };
+        async void Find()
+        {
+            if (string.IsNullOrWhiteSpace(city.Text)) return;
+            find.IsEnabled = false;
+            status.Text = "Looking…";
+            try
+            {
+                var place = await Feeds.FindPlaceAsync(city.Text);
+                if (place == null) { status.Text = "No place found with that name"; return; }
+                Set(() => { item.Place = place.Name; item.Latitude = place.Latitude; item.Longitude = place.Longitude; });
+                status.Text = $"Showing: {place.Name}";
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException)
+            {
+                status.Text = "Can't reach the weather service right now";
+            }
+            finally { find.IsEnabled = true; }
+        }
+        find.Click += (_, _) => Find();
+        city.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) Find(); };
+        root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { city, find } });
+        root.Children.Add(status);
+        root.Children.Add(Hint("Weather from Open-Meteo (free, no account). Only the city name and its map position are sent to it; it refreshes every 30 minutes."));
+        return root;
     }
 
     // ---------------- Widget builder ----------------
@@ -286,8 +426,15 @@ public partial class SettingsWindow : Window
             remove.Click += (_, _) => { Set(() => _s.Extras.Remove(item)); BuildExtrasList(); };
             DockPanel.SetDock(remove, Dock.Right);
             head.Children.Add(remove);
+            var size = ScaleSlider(item.Scale, v => item.Scale = v);
+            DockPanel.SetDock(size, Dock.Right);
+            head.Children.Add(size);
             head.Children.Add(new TextBlock { Text = WidgetItem.NameOf(item.Kind), FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
             row.Children.Add(head);
+
+            if (item.Kind == WidgetKind.Launcher) row.Children.Add(BuildLauncherEditor(item));
+            if (item.Kind == WidgetKind.Events) row.Children.Add(BuildEventsEditor(item));
+            if (item.Kind == WidgetKind.Weather) row.Children.Add(BuildWeatherEditor(item));
 
             if (item.Kind == WidgetKind.Note)
             {
@@ -824,7 +971,7 @@ public partial class SettingsWindow : Window
 
         if (_s.ShowNowPlaying)
         {
-            double w = cw * 0.22, h = ch * 0.105;
+            double w = cw * 0.22 * _s.CardScale, h = ch * 0.105 * _s.CardScale;
             var (l, t) = _s.CardPos!.Place(w, h, cw, usableH, edge);
             AddChip("Now playing", l, t, w, h, new SolidColorBrush(Color.FromArgb(0x66, 0x30, 0x30, 0x38)), round: false,
                 (nl, nt) => _s.CardPos = WidgetPos.FromPlacement(nl, nt, w, h, cw, usableH));
@@ -837,7 +984,7 @@ public partial class SettingsWindow : Window
                 ClockStyle.Mono => (0.17, 0.09),
                 _ => (0.2, 0.17),
             };
-            double w = cw * fw, h = ch * fh;
+            double w = cw * fw * _s.ClockScale, h = ch * fh * _s.ClockScale;
             var (l, t) = _s.ClockPos!.Place(w, h, cw, usableH, edge);
             AddChip("Clock", l, t, w, h, new SolidColorBrush(Color.FromArgb(0x66, 0x50, 0x50, 0x5A)), round: false,
                 (nl, nt) => _s.ClockPos = WidgetPos.FromPlacement(nl, nt, w, h, cw, usableH));
@@ -852,9 +999,12 @@ public partial class SettingsWindow : Window
                 WidgetKind.Countdown => (0.14, 0.1),
                 WidgetKind.Custom => (0.15, 0.13),
                 WidgetKind.Player => (0.19, 0.1),
+                WidgetKind.Launcher => (0.17, 0.07),
+                WidgetKind.Events => (0.15, 0.2),
+                WidgetKind.Weather => (0.13, 0.17),
                 _ => (0.12, 0.08),
             };
-            double w = cw * fw, h = ch * fh;
+            double w = cw * fw * item.Scale, h = ch * fh * item.Scale;
             var (l, t) = item.Pos!.Place(w, h, cw, usableH, edge);
             AddChip(item.Kind.ToString(), l, t, w, h, new SolidColorBrush(Color.FromArgb(0x66, 0x40, 0x40, 0x4A)), round: false,
                 (nl, nt) => item.Pos = WidgetPos.FromPlacement(nl, nt, w, h, cw, usableH));

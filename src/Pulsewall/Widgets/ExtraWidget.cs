@@ -30,6 +30,11 @@ public sealed class ExtraWidget : Border
 
     public string Id => _item.Id;
 
+    void OnFeed()
+    {
+        if (_item.Kind is WidgetKind.Events or WidgetKind.Weather) Refresh();
+    }
+
     public ExtraWidget()
     {
         IsHitTestVisible = false;
@@ -38,8 +43,8 @@ public sealed class ExtraWidget : Border
         Child = _body;
         CacheMode = new BitmapCache { SnapsToDevicePixels = true };
         _timer.Tick += (_, _) => Refresh();
-        Unloaded += (_, _) => _timer.Stop();
-        Loaded += (_, _) => { Refresh(); _timer.Start(); };
+        Unloaded += (_, _) => { _timer.Stop(); Feeds.Updated -= OnFeed; };
+        Loaded += (_, _) => { Feeds.Updated += OnFeed; Refresh(); _timer.Start(); };
     }
 
     bool _use24h = true;
@@ -69,6 +74,7 @@ public sealed class ExtraWidget : Border
             WidgetKind.Custom => TimeSpan.FromSeconds(item.Blocks.Any(b => b.Text.Contains("{seconds}") || b.Text.Contains("{cpu}")) ? 1 : 15),
             WidgetKind.System => TimeSpan.FromSeconds(2),
             WidgetKind.Note => TimeSpan.FromHours(1),
+            WidgetKind.Events or WidgetKind.Weather => TimeSpan.FromMinutes(1), // re-reads the cache; downloads are rarer
             _ => TimeSpan.FromMinutes(1),
         };
         if (item.Kind is WidgetKind.System or WidgetKind.Custom) GetSystemTimes(out _idle, out _kernel, out _user);
@@ -83,6 +89,8 @@ public sealed class ExtraWidget : Border
         switch (_item.Kind)
         {
             case WidgetKind.Custom: BuildCustom(); break;
+            case WidgetKind.Events: BuildEvents(); break;
+            case WidgetKind.Weather: BuildWeather(); break;
             case WidgetKind.Calendar: BuildCalendar(); break;
             case WidgetKind.System: BuildSystem(); break;
             case WidgetKind.Note: BuildNote(); break;
@@ -247,6 +255,126 @@ public sealed class ExtraWidget : Border
             var left = TimeSpan.FromSeconds(p.BatteryLifeRemaining);
             _body.Children.Add(Label($"About {(int)left.TotalHours} h {left.Minutes:00} min left", 13, FontWeights.Normal, 0xAA));
         }
+    }
+
+    // ---------------- Calendar events ----------------
+
+    void BuildEvents()
+    {
+        _body.Width = 280;
+        _body.Children.Add(Label("UP NEXT", 11, FontWeights.SemiBold, 0x99, bottom: 8));
+        var url = Feeds.CalendarUrl(_item.Url);
+        if (url == null)
+        {
+            _body.Children.Add(Wrap(Label("Paste your calendar's iCal link in Settings → Widgets.", 14, FontWeights.Normal, 0xCC)));
+            return;
+        }
+        var (body, error) = Feeds.Get(url, TimeSpan.FromMinutes(15));
+        if (body == null)
+        {
+            _body.Children.Add(Label(error ?? "Loading…", 14, FontWeights.Normal, 0xAA));
+            return;
+        }
+        List<CalendarEvent> events;
+        try { events = Ical.Upcoming(body, DateTime.Now, days: 30, max: 5); }
+        catch (Exception ex)
+        {
+            Log.Write($"Calendar could not be read: {ex.Message}");
+            _body.Children.Add(Label("That link isn't a calendar", 14, FontWeights.Normal, 0xAA));
+            return;
+        }
+        if (events.Count == 0)
+        {
+            _body.Children.Add(Label("Nothing in the next 30 days", 14, FontWeights.Normal, 0xAA));
+            return;
+        }
+        var culture = CultureInfo.CurrentCulture;
+        foreach (var e in events)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
+            var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = Brush(_accent), Margin = new Thickness(0, 2, 10, 2) };
+            DockPanel.SetDock(bar, Dock.Left);
+            row.Children.Add(bar);
+            string when = (e.Start.Date - DateTime.Today).Days switch
+            {
+                0 => "Today",
+                1 => "Tomorrow",
+                < 7 => culture.TextInfo.ToTitleCase(e.Start.ToString("dddd", culture)),
+                _ => e.Start.ToString("d MMM", culture),
+            };
+            if (!e.AllDay) when += ", " + e.Start.ToString(_use24h ? "HH:mm" : "h:mm tt", culture);
+            var title = Label(e.Title, 15, FontWeights.SemiBold, 0xEE);
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            row.Children.Add(new StackPanel { Children = { title, Label(when, 12, FontWeights.Normal, 0xAA) } });
+            _body.Children.Add(row);
+        }
+    }
+
+    // ---------------- Weather ----------------
+
+    void BuildWeather()
+    {
+        _body.Width = 250;
+        if (_item.Latitude is not { } lat || _item.Longitude is not { } lon)
+        {
+            _body.Children.Add(Label("WEATHER", 11, FontWeights.SemiBold, 0x99, bottom: 6));
+            _body.Children.Add(Wrap(Label("Choose a city in Settings → Widgets.", 14, FontWeights.Normal, 0xCC)));
+            return;
+        }
+        _body.Children.Add(Label(_item.Place.ToUpperInvariant(), 11, FontWeights.SemiBold, 0x99, bottom: 4));
+        var (body, error) = Feeds.Get(Weather.ForecastUrl(lat, lon), TimeSpan.FromMinutes(30));
+        if (body == null)
+        {
+            _body.Children.Add(Label(error ?? "Loading…", 14, FontWeights.Normal, 0xAA));
+            return;
+        }
+        WeatherNow w;
+        try { w = Weather.ParseForecast(body); }
+        catch (Exception ex)
+        {
+            Log.Write($"Weather could not be read: {ex.Message}");
+            _body.Children.Add(Label("No weather right now", 14, FontWeights.Normal, 0xAA));
+            return;
+        }
+        var icon = new TextBlock
+        {
+            Text = Weather.Glyph(w.Code, w.IsDay), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 40, Foreground = Brush(_accent), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0),
+        };
+        var temp = Label($"{Math.Round(w.Temperature):0}°", 44, FontWeights.Light, 0xFF);
+        temp.FontFamily = new FontFamily("Segoe UI Variable Display Light, Segoe UI Light");
+        var now = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, temp } };
+        _body.Children.Add(now);
+        _body.Children.Add(Label($"{Weather.Describe(w.Code)} · wind {Math.Round(w.Wind):0} km/h", 13, FontWeights.Normal, 0xBB, bottom: 10));
+
+        var culture = CultureInfo.CurrentCulture;
+        var days = new UniformGrid { Columns = Math.Min(4, w.Days.Count) };
+        foreach (var d in w.Days.Take(4))
+        {
+            string name = d.Date == DateTime.Today ? "Today" : culture.TextInfo.ToTitleCase(d.Date.ToString("ddd", culture));
+            var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            col.Children.Add(Centre(Label(name, 12, FontWeights.SemiBold, 0x99)));
+            col.Children.Add(Centre(new TextBlock
+            {
+                Text = Weather.Glyph(d.Code, true), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontSize = 18, Foreground = Brush(WithAlpha(_ink, 0xDD)), Margin = new Thickness(0, 4, 0, 4),
+            }));
+            col.Children.Add(Centre(Label($"{Math.Round(d.Max):0}° {Math.Round(d.Min):0}°", 12, FontWeights.Normal, 0xCC)));
+            days.Children.Add(col);
+        }
+        _body.Children.Add(days);
+    }
+
+    static TextBlock Wrap(TextBlock t)
+    {
+        t.TextWrapping = TextWrapping.Wrap;
+        return t;
+    }
+
+    static T Centre<T>(T e) where T : FrameworkElement
+    {
+        e.HorizontalAlignment = HorizontalAlignment.Center;
+        return e;
     }
 
     // ---------------- Custom ----------------

@@ -45,7 +45,16 @@ public sealed class SavedLayout
     }
 }
 
-public enum WidgetKind { Calendar, System, Note, Countdown, Battery, Custom, Player }
+public enum WidgetKind { Calendar, System, Note, Countdown, Battery, Custom, Player, Launcher, Events, Weather }
+
+/// <summary>An app on the launcher: a name and what to open (an exe, a shortcut, or shell:AppsFolder\id).</summary>
+public sealed record LaunchApp(string Name, string Target);
+
+public static class WidgetKinds
+{
+    /// <summary>Kinds that need clicks, so they live in their own small window instead of on the wallpaper.</summary>
+    public static bool IsInteractive(this WidgetKind k) => k is WidgetKind.Player or WidgetKind.Launcher;
+}
 
 public enum BlockKind { Text, Image, Line, Space }
 public enum BlockFont { Clean, Light, Bold, Mono, Serif }
@@ -79,12 +88,24 @@ public sealed class WidgetItem
     public BlockAlign Align { get; set; } = BlockAlign.Left;
     /// <summary>Draw the rounded card behind it (otherwise just text with a soft shadow).</summary>
     public bool Card { get; set; } = true;
+    /// <summary>Size, 0.5–2 (1 = normal).</summary>
+    public double Scale { get; set; } = 1;
+    /// <summary>Launcher: the apps, left to right.</summary>
+    public List<LaunchApp> Apps { get; set; } = [];
+    /// <summary>Events: the calendar's private iCal (.ics) address. Stays on this PC.</summary>
+    public string Url { get; set; } = "";
+    /// <summary>Weather: the place as found by the search, with its coordinates.</summary>
+    public string Place { get; set; } = "";
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
 
     public static string NameOf(WidgetKind k) => k switch
     {
         WidgetKind.System => "System (CPU & RAM)",
         WidgetKind.Custom => "Custom (build your own)",
         WidgetKind.Player => "Music player",
+        WidgetKind.Launcher => "App launcher",
+        WidgetKind.Events => "Calendar events",
         _ => k.ToString(),
     };
 }
@@ -240,6 +261,9 @@ public sealed class AppSettings
     public WidgetPos? CardPos { get; set; }
     /// <summary>Centre of the Ring visualizer.</summary>
     public WidgetPos? RingPos { get; set; }
+    /// <summary>Clock and song card size, 0.5–2 (1 = normal).</summary>
+    public double ClockScale { get; set; } = 1;
+    public double CardScale { get; set; } = 1;
     /// <summary>Extra widgets added by the user.</summary>
     public List<WidgetItem> Extras { get; set; } = [];
     /// <summary>Layouts the user saved by name.</summary>
@@ -299,6 +323,9 @@ public sealed class AppSettings
         new("Spectrum", "#FF3B30", "#FF9F0A", "#3DDC97", "#00BBF9", "#9B5DE5"),
     ];
 
+    /// <summary>Widget sizes run from half to double; a missing value (0) means normal.</summary>
+    public static double ClampScale(double v) => v <= 0 || !double.IsFinite(v) ? 1 : Math.Round(Math.Clamp(v, 0.5, 2), 2);
+
     /// <summary>Keeps valid #RRGGBB colours, upper-cased, at most five.</summary>
     public static List<string> CleanColors(IEnumerable<string>? colors) =>
         (colors ?? []).Where(IsHexColor).Select(c => c.ToUpperInvariant()).Take(Palette.MaxColors).ToList();
@@ -344,6 +371,8 @@ public sealed class AppSettings
         CardPos = (CardPos ?? WidgetPos.FromCorner(NowPlayingCorner)).Clamped();
         RingPos = (RingPos ?? new WidgetPos(0.5, 0.5)).Clamped();
         CustomPalettes = (CustomPalettes ?? []).Where(p => p != null).Select(p => p.Normalised()).Where(p => p.Colors.Count > 0).ToList();
+        ClockScale = ClampScale(ClockScale);
+        CardScale = ClampScale(CardScale);
         Layouts = (Layouts ?? []).Where(l => l != null && !string.IsNullOrWhiteSpace(l.Name)).ToList();
         foreach (var l in Layouts) l.Extras ??= [];
         Extras = (Extras ?? []).Where(e => e != null && Enum.IsDefined(e.Kind)).ToList();
@@ -352,6 +381,10 @@ public sealed class AppSettings
             var e = Extras[i];
             e.Id = string.IsNullOrWhiteSpace(e.Id) ? Guid.NewGuid().ToString("N")[..8] : e.Id;
             e.Text ??= "";
+            e.Apps = (e.Apps ?? []).Where(a => a != null && !string.IsNullOrWhiteSpace(a.Target)).Take(16).ToList();
+            e.Url ??= "";
+            e.Scale = ClampScale(e.Scale);
+            e.Place ??= "";
             e.Blocks = (e.Blocks ?? []).Where(b => b != null).Take(20).ToList();
             foreach (var b in e.Blocks)
             {

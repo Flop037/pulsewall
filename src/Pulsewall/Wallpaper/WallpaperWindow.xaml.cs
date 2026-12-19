@@ -88,6 +88,8 @@ public partial class WallpaperWindow : Window
             1 => HorizontalAlignment.Right,
             _ => HorizontalAlignment.Center,
         });
+        _clock.LayoutTransform = Scaled(settings.ClockScale);
+        _card.LayoutTransform = Scaled(settings.CardScale);
         _card.SetTheme(settings.Theme);
         _card.Enabled = settings.ShowNowPlaying;
         SyncExtras(settings, look.From);
@@ -95,38 +97,46 @@ public partial class WallpaperWindow : Window
     }
 
     readonly Dictionary<string, ExtraWidget> _extras = [];
-    readonly Dictionary<string, PlayerWindow> _players = [];
+    readonly Dictionary<string, PinnedWindow> _players = [];
+
+    static Transform Scaled(double scale) => Math.Abs(scale - 1) < 0.001 ? Transform.Identity : new ScaleTransform(scale, scale);
 
     /// <summary>Adds, updates and removes the user's extra widgets to match the settings.</summary>
     void SyncExtras(AppSettings settings, Color accent)
     {
-        // Music players are separate clickable windows; everything else is drawn on the wallpaper.
-        var players = settings.Extras.Where(e => e.Kind == WidgetKind.Player).Select(e => e.Id).ToHashSet();
-        foreach (var id in _players.Keys.Where(id => !players.Contains(id)).ToList())
+        // Widgets that need clicks are separate small windows; everything else is drawn on the wallpaper.
+        var pinned = settings.Extras.Where(e => e.Kind.IsInteractive()).ToDictionary(e => e.Id, e => e.Kind);
+        foreach (var id in _players.Keys.Where(id => !pinned.ContainsKey(id)).ToList())
         {
             _players[id].Close();
             _players.Remove(id);
         }
-        foreach (var item in settings.Extras.Where(e => e.Kind == WidgetKind.Player))
+        foreach (var item in settings.Extras.Where(e => e.Kind.IsInteractive()))
         {
-            if (!_players.TryGetValue(item.Id, out var player))
+            if (!_players.TryGetValue(item.Id, out var window))
             {
-                player = new PlayerWindow();
-                player.SizeChanged += (_, _) => PlaceWidgets();
-                player.Show();
-                _players[item.Id] = player;
+                window = item.Kind == WidgetKind.Launcher ? new LauncherWindow() : new PlayerWindow();
+                window.SizeChanged += (_, _) => PlaceWidgets();
+                window.Show();
+                _players[item.Id] = window;
             }
-            player.Apply(settings.Theme, accent);
-            player.SetTrack(_track);
+            window.SetScale(item.Scale);
+            if (window is PlayerWindow player)
+            {
+                player.Apply(settings.Theme, accent);
+                player.SetTrack(_track);
+            }
+            else if (window is LauncherWindow launcher)
+                launcher.Apply(item.Apps, settings.Theme, item.Card);
         }
 
-        var wanted = settings.Extras.Where(e => e.Kind != WidgetKind.Player).Select(e => e.Id).ToHashSet();
+        var wanted = settings.Extras.Where(e => !e.Kind.IsInteractive()).Select(e => e.Id).ToHashSet();
         foreach (var id in _extras.Keys.Where(id => !wanted.Contains(id)).ToList())
         {
             WidgetLayer.Children.Remove(_extras[id]);
             _extras.Remove(id);
         }
-        foreach (var item in settings.Extras.Where(e => e.Kind != WidgetKind.Player))
+        foreach (var item in settings.Extras.Where(e => !e.Kind.IsInteractive()))
         {
             if (!_extras.TryGetValue(item.Id, out var widget))
             {
@@ -137,6 +147,7 @@ public partial class WallpaperWindow : Window
                 WidgetLayer.Children.Add(widget);
             }
             widget.Apply(item, settings.Theme, accent, settings.Use24Hour);
+            widget.LayoutTransform = Scaled(item.Scale);
         }
     }
 
@@ -145,7 +156,7 @@ public partial class WallpaperWindow : Window
         _track = track;
         _card.Show(track);
         foreach (var w in _extras.Values) w.SetTrack(track);
-        foreach (var p in _players.Values) p.SetTrack(track);
+        foreach (var p in _players.Values.OfType<PlayerWindow>()) p.SetTrack(track);
     }
 
     TrackInfo? _track;

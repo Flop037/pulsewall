@@ -387,26 +387,57 @@ public sealed class VisualizerView : FrameworkElement
     /// A soft liquid blob: three translucent layers, each a smooth closed shape that bulges where its slice of
     /// the spectrum is loud and slowly turns, with a small bright core that brightens with the bass.
     /// </summary>
+    // Orb state: a slow bass average to spot hits against, the hit envelope, the spin, and shockwave rings.
+    double _orbBassAvg, _orbKick, _orbSpin, _orbEnergy, _orbLastT;
+    readonly List<(double Born, double Strength)> _orbWaves = [];
+
     void RenderOrb(DrawingContext dc)
     {
-        const int points = 10;
+        const int points = 12;
         double size = Math.Min(ActualWidth, ActualHeight), max = size / 2;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
         double t = Clock.Elapsed.TotalSeconds;
-        double bass = Average(0, 0.12);
+        double dt = Math.Clamp(t - _orbLastT, 0, 0.1);
+        _orbLastT = t;
 
+        double bass = Average(0, 0.1), mids = Average(0.1, 0.5), highs = Average(0.5, 1);
+        double energy = bass * 0.5 + mids * 0.35 + highs * 0.15;
+
+        // A hit is the bass jumping above its recent average: snap up at once, fall back quickly.
+        double hit = Math.Max(0, bass - _orbBassAvg * 1.05);
+        _orbBassAvg += (bass - _orbBassAvg) * Math.Min(1, dt * 3);
+        double kickBefore = _orbKick;
+        _orbKick = Math.Max(_orbKick * Math.Pow(0.02, dt), Math.Min(1, hit * 3.2));
+        if (_orbKick > 0.35 && kickBefore < 0.25) _orbWaves.Add((t, _orbKick));
+        // Loud passages spin and wobble faster; quiet ones settle down.
+        _orbEnergy += (energy - _orbEnergy) * Math.Min(1, dt * 4);
+        _orbSpin += dt * (0.12 + _orbEnergy * 1.8);
+
+        // Shockwave rings for strong hits.
+        _orbWaves.RemoveAll(w => t - w.Born > 0.9);
+        foreach (var (born, strength) in _orbWaves)
+        {
+            double age = (t - born) / 0.9;
+            double r = max * (0.35 + 0.6 * age);
+            var pen = new Pen(new SolidColorBrush(WithAlpha(_look.At(age), (byte)(200 * strength * (1 - age)))), 2 + 4 * (1 - age));
+            pen.Freeze();
+            dc.DrawEllipse(null, pen, c, Math.Min(r, max - 1), Math.Min(r, max - 1));
+        }
+
+        double swell = 1 + _orbKick * 0.28;
         for (int layer = 0; layer < 3; layer++)
         {
-            double baseR = max * (0.50 - layer * 0.11);
-            double spin = t * (0.12 + 0.07 * layer) * (layer % 2 == 0 ? 1 : -1);
+            double baseR = max * (0.44 - layer * 0.1) * swell;
+            double spin = _orbSpin * (1 + 0.6 * layer) * (layer % 2 == 0 ? 1 : -1);
+            double wobbleAmp = max * (0.015 + 0.06 * _orbEnergy);
             var pts = new Point[points];
             for (int k = 0; k < points; k++)
             {
                 // Each point listens to one slice of the spectrum; layers are offset so they bulge in different places.
-                int slice = (k + layer * 3) % points;
+                int slice = (k + layer * 4) % points;
                 double level = Average((double)slice / points, (double)(slice + 1) / points);
-                double wobble = Math.Sin(t * 1.1 + k * 1.9 + layer * 2.3) * max * 0.025;
-                double r = baseR + level * max * 0.22 + wobble;
+                double wobble = Math.Sin(t * (1.5 + 3 * _orbEnergy) + k * 1.9 + layer * 2.3) * wobbleAmp;
+                double r = baseR + Math.Pow(level, 0.8) * max * 0.34 + wobble;
                 pts[k] = Polar(c, Math.Min(r, max - 2), spin + k * 2 * Math.PI / points);
             }
             var g = new StreamGeometry();
@@ -416,11 +447,14 @@ public sealed class VisualizerView : FrameworkElement
                 AddSmoothCurve(ctx, pts, closed: true);
             }
             g.Freeze();
+            dc.PushOpacity(0.75 + 0.25 * Math.Min(1, _orbEnergy * 2 + _orbKick));
             dc.DrawGeometry(_orbLayers[layer], layer == 0 ? _orbEdge : null, g);
+            dc.Pop();
         }
 
-        double core = max * (0.10 + 0.08 * bass);
-        dc.PushOpacity(0.55 + 0.45 * bass);
+        // The core flashes on every hit.
+        double core = max * (0.09 + 0.05 * bass + 0.12 * _orbKick);
+        dc.PushOpacity(Math.Min(1, 0.45 + 0.3 * bass + 0.6 * _orbKick));
         dc.DrawEllipse(_orbCore, null, c, core, core);
         dc.Pop();
     }
