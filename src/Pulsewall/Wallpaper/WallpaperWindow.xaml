@@ -8,13 +8,20 @@
         Focusable="False" IsHitTestVisible="False"
         Left="0" Top="0" Width="800" Height="600"
         Background="Black">
-    <Grid x:Name="Root">
-        <!-- We paint the user's own wallpaper underneath, so the bars sit on top of it. -->
-        <Image x:Name="BackgroundImage" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    <Grid x:Name="Root" ClipToBounds="True">
+        <!-- We paint the user's own wallpaper underneath, so everything sits on top of it. -->
+        <Canvas x:Name="BackgroundLayer">
+            <Image x:Name="BackgroundImage" />
+        </Canvas>
 
         <Grid x:Name="Stage">
-            <render:BarsVisualizer x:Name="Visualizer" VerticalAlignment="Bottom" Height="200" />
-            <widgets:NowPlayingCard x:Name="NowPlaying" Margin="56" />
+            <render:VisualizerView x:Name="VisualizerElement" />
+
+            <StackPanel x:Name="TopLeftSlot" HorizontalAlignment="Left" VerticalAlignment="Top" />
+            <StackPanel x:Name="TopRightSlot" HorizontalAlignment="Right" VerticalAlignment="Top" />
+            <StackPanel x:Name="BottomLeftSlot" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+            <StackPanel x:Name="BottomRightSlot" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
+            <StackPanel x:Name="CenterSlot" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Grid>
     </Grid>
 </Window>

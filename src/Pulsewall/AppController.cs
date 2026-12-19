@@ -6,11 +6,15 @@ using Pulsewall.Audio;
 using Pulsewall.Core;
 using Pulsewall.Media;
 using Pulsewall.Settings;
+using Pulsewall.SystemIntegration;
 using Pulsewall.Wallpaper;
 
 namespace Pulsewall;
 
-/// <summary>Wires audio → analyzer → bars, media session → card, tray → settings.</summary>
+/// <summary>
+/// Wires audio → analyzer → visualizer, media session → card, tray → settings,
+/// full-screen watcher → auto-pause, and keeps every monitor's window in step.
+/// </summary>
 public sealed class AppController : IDisposable
 {
     readonly string _settingsPath = AppSettings.DefaultPath;
@@ -22,38 +26,52 @@ public sealed class AppController : IDisposable
     NowPlayingService? _nowPlaying;
     DesktopHost? _host;
     TrayIcon? _tray;
+    FullscreenWatcher? _fullscreen;
     SettingsWindow? _settingsWindow;
     DispatcherTimer? _wakeTimer, _saveTimer;
     TrackInfo? _track;
     float[] _raw = [];
-    bool _rendering;
+    bool _rendering, _lastAutostart;
     int _frames;
     double _lastFrame;
+
+    /// <summary>Paused by the user, or because a full-screen app is in front.</summary>
+    bool EffectivelyPaused => _settings.Paused || (_settings.AutoPauseFullscreen && _fullscreen?.IsFullscreenActive == true);
 
     public void Start()
     {
         _settings = AppSettings.Load(_settingsPath);
-        var dispatcher = Application.Current.Dispatcher;
+        // The registry is the truth for autostart (the user may have changed it in Task Manager).
+        _settings.StartWithWindows = Autostart.IsEnabled();
+        _lastAutostart = _settings.StartWithWindows;
+        Autostart.RefreshPathIfEnabled();
 
-        _host = new DesktopHost(() =>
+        _host = new DesktopHost((bounds, virt, work) =>
         {
-            var w = new WallpaperWindow();
+            var w = new WallpaperWindow(bounds, virt, work);
             w.ApplySettings(_settings);
             w.SetTrack(_track);
             return w;
-        });
+        }, _settings.Monitors);
         _host.Start();
 
         _audio = new AudioService(_analyzer);
-        if (!_settings.Paused) _audio.Start();
 
-        _nowPlaying = new NowPlayingService(dispatcher);
+        _nowPlaying = new NowPlayingService(Application.Current.Dispatcher);
         _nowPlaying.TrackChanged += t =>
         {
             _track = t;
-            _host?.Window?.SetTrack(t);
+            ForEachWindow(w => w.SetTrack(t));
         };
         _ = _nowPlaying.StartAsync();
+
+        _fullscreen = new FullscreenWatcher(() => (_host?.Windows ?? []).Select(w =>
+        {
+            var b = w.MonitorBounds;
+            return new Box(b.Left, b.Top, b.Right, b.Bottom);
+        }));
+        _fullscreen.Changed += _ => ApplyPauseState();
+        if (_settings.AutoPauseFullscreen) _fullscreen.Start();
 
         _tray = new TrayIcon(OpenSettings, SetPaused, () => Application.Current.Shutdown(), _settings.Paused);
 
@@ -61,28 +79,21 @@ public sealed class AppController : IDisposable
         _wakeTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
         _wakeTimer.Tick += (_, _) =>
         {
-            if (!_rendering && !_settings.Paused && _analyzer.HasRecentAudio) StartRendering();
+            if (!_rendering && !EffectivelyPaused && _analyzer.HasRecentAudio) StartRendering();
         };
         _wakeTimer.Start();
 
-        if (Environment.GetEnvironmentVariable("PULSEWALL_DIAG") == "1")
-        {
-            Log.Write($"diag renderTier={RenderCapability.Tier >> 16} cores={Environment.ProcessorCount}");
-            var diag = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            diag.Tick += (_, _) =>
-            {
-                var w = _host?.Window;
-                Log.Write($"diag rendering={_rendering} recentAudio={_analyzer.HasRecentAudio} samples={_analyzer.SamplesReceived} " +
-                          $"peak={_analyzer.RecentPeak:0.0000} raw={(_raw.Length > 0 ? _raw.Max() : 0):0.00} " +
-                          $"bars={(_smoother.Levels.Length > 0 ? _smoother.Levels.Max() : 0):0.00} frames={_frames} " +
-                          $"win={w?.ActualWidth:0}x{w?.ActualHeight:0} vis={w?.Bars.ActualWidth:0}x{w?.Bars.ActualHeight:0}");
-                _frames = 0;
-            };
-            diag.Start();
-        }
-
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); Save(); };
+
+        ApplyPauseState();
+        if (Environment.GetEnvironmentVariable("PULSEWALL_DIAG") == "1") StartDiagnostics();
+    }
+
+    void ForEachWindow(Action<WallpaperWindow> action)
+    {
+        if (_host == null) return;
+        foreach (var w in _host.Windows) action(w);
     }
 
     void StartRendering()
@@ -110,9 +121,24 @@ public sealed class AppController : IDisposable
         if (_raw.Length != _settings.BarCount) _raw = new float[_settings.BarCount];
         _analyzer.Compute(_raw, _settings.Sensitivity);
         _smoother.Update(_raw, dt);
-        _host?.Window?.Bars.SetFrame(_smoother.Levels, _smoother.Peaks);
+        ForEachWindow(w => w.Visualizer.SetFrame(_smoother.Levels, _smoother.Peaks));
 
         if (_smoother.IsAtRest && !_analyzer.HasRecentAudio) StopRendering();
+    }
+
+    /// <summary>Starts or stops capture and drawing to match user pause + full-screen state.</summary>
+    void ApplyPauseState()
+    {
+        if (EffectivelyPaused)
+        {
+            _audio?.Stop();
+            StopRendering();
+            ForEachWindow(w => w.Visualizer.SetFrame([], []));
+        }
+        else
+        {
+            _audio?.Start();
+        }
     }
 
     void OpenSettings()
@@ -139,18 +165,20 @@ public sealed class AppController : IDisposable
     void OnSettingsChanged()
     {
         _settings.Clamp();
-        _host?.Window?.ApplySettings(_settings);
+        if (_host != null) _host.Mode = _settings.Monitors; // rebuilds windows if it changed
+        ForEachWindow(w => w.ApplySettings(_settings));
         _tray?.SetPaused(_settings.Paused);
-        if (_settings.Paused)
+
+        if (_settings.StartWithWindows != _lastAutostart)
         {
-            _audio?.Stop();
-            StopRendering();
-            _host?.Window?.Bars.SetFrame([], []);
+            Autostart.Set(_settings.StartWithWindows);
+            _lastAutostart = _settings.StartWithWindows;
         }
-        else
-        {
-            _audio?.Start();
-        }
+
+        if (_settings.AutoPauseFullscreen) _fullscreen?.Start();
+        else _fullscreen?.Stop();
+
+        ApplyPauseState();
         _saveTimer?.Stop();
         _saveTimer?.Start();
     }
@@ -161,12 +189,30 @@ public sealed class AppController : IDisposable
         catch (Exception ex) { Log.Write($"Saving settings failed: {ex.Message}"); }
     }
 
+    void StartDiagnostics()
+    {
+        Log.Write($"diag renderTier={RenderCapability.Tier >> 16} cores={Environment.ProcessorCount}");
+        var diag = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        diag.Tick += (_, _) =>
+        {
+            var windows = _host?.Windows ?? [];
+            string sizes = string.Join(" ", windows.Select(w =>
+                $"[{w.MonitorBounds.Width}x{w.MonitorBounds.Height}@{w.MonitorBounds.X},{w.MonitorBounds.Y} vis={w.Visualizer.ActualWidth:0}x{w.Visualizer.ActualHeight:0}]"));
+            Log.Write($"diag rendering={_rendering} paused={EffectivelyPaused} fullscreen={_fullscreen?.IsFullscreenActive} " +
+                      $"recentAudio={_analyzer.HasRecentAudio} peak={_analyzer.RecentPeak:0.000} " +
+                      $"bars={(_smoother.Levels.Length > 0 ? _smoother.Levels.Max() : 0):0.00} frames={_frames} style={_settings.Style} {sizes}");
+            _frames = 0;
+        };
+        diag.Start();
+    }
+
     public void Dispose()
     {
         StopRendering();
         _wakeTimer?.Stop();
         if (_saveTimer?.IsEnabled == true) { _saveTimer.Stop(); Save(); }
         _settingsWindow?.Close();
+        _fullscreen?.Dispose();
         _audio?.Dispose();
         _nowPlaying?.Dispose();
         _host?.Dispose();

@@ -124,6 +124,66 @@ public class BarSmootherTests
     }
 }
 
+public class ClockFormatTests
+{
+    static readonly System.Globalization.CultureInfo Pl = new("pl-PL");
+    static readonly System.Globalization.CultureInfo En = new("en-US");
+    static readonly DateTime T = new(2026, 12, 19, 21, 7, 42, 300);
+
+    [Fact]
+    public void Time_RespectsStyleAnd24h()
+    {
+        Assert.Equal("21:07", ClockFormat.Time(T, ClockStyle.Stacked, true, Pl));
+        Assert.Equal("21:07:42", ClockFormat.Time(T, ClockStyle.Mono, true, Pl));
+        Assert.Equal("9:07", ClockFormat.Time(T, ClockStyle.Minimal, false, En));
+        Assert.Equal("PM", ClockFormat.Suffix(T, false, En));
+        Assert.Equal("", ClockFormat.Suffix(T, true, En));
+    }
+
+    [Fact]
+    public void Date_IsLocalised_AndMinimalHasNone()
+    {
+        Assert.Equal("sobota, 19 grudnia", ClockFormat.Date(T, ClockStyle.Stacked, Pl));
+        Assert.Equal("", ClockFormat.Date(T, ClockStyle.Minimal, Pl));
+    }
+
+    [Fact]
+    public void NextTick_LandsOnTheBoundary()
+    {
+        Assert.Equal(705, ClockFormat.UntilNextTick(T, ClockStyle.Mono).TotalMilliseconds);
+        Assert.Equal(17_705, ClockFormat.UntilNextTick(T, ClockStyle.Stacked).TotalMilliseconds);
+    }
+}
+
+public class FullscreenTests
+{
+    static readonly Box Monitor = new(0, 0, 1920, 1080);
+
+    [Fact]
+    public void BorderlessWindowCoveringMonitor_IsFullscreen() =>
+        Assert.True(Fullscreen.IsFullscreen(1, "UnityWndClass", new Box(0, 0, 1920, 1080), Monitor));
+
+    [Fact]
+    public void MaximisedWindowAboveTaskbar_IsNot() =>
+        Assert.False(Fullscreen.IsFullscreen(2, "Chrome_WidgetWin_1", new Box(0, 0, 1920, 1032), Monitor));
+
+    [Fact]
+    public void Desktop_IsNot() =>
+        Assert.False(Fullscreen.IsFullscreen(1, "Progman", new Box(0, 0, 1920, 1080), Monitor));
+
+    [Fact]
+    public void FullscreenOnAnUncoveredMonitor_DoesNotPause()
+    {
+        var left = new Box(-1920, -1, 0, 1079);
+        Assert.False(Fullscreen.ShouldPause(5, "Chrome_WidgetWin_1", left, left, [Monitor]));
+        Assert.True(Fullscreen.ShouldPause(5, "Chrome_WidgetWin_1", left, left, [Monitor, left]));
+    }
+
+    [Fact]
+    public void D3DExclusive_IsFullscreen() =>
+        Assert.True(Fullscreen.IsFullscreen(3, null, default, Monitor));
+}
+
 public class AppSettingsTests
 {
     public AppSettingsTests() =>
@@ -152,6 +212,31 @@ public class AppSettingsTests
         var path = Path.Combine(Path.GetTempPath(), $"pulsewall-test-{Guid.NewGuid():N}.json");
         File.WriteAllText(path, "{ not json");
         try { Assert.Equal(64, AppSettings.Load(path).BarCount); }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void NewV2Fields_RoundTrip_AndOldFilesGetDefaults()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pulsewall-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, """{ "BarCount": 40 }"""); // an MVP-era file
+            var old = AppSettings.Load(path);
+            Assert.Equal(40, old.BarCount);
+            Assert.Equal(VisualizerStyle.Bars, old.Style);
+            Assert.True(old.ShowClock);
+            Assert.True(old.AutoPauseFullscreen);
+
+            old.Style = VisualizerStyle.Ring;
+            old.ClockCorner = Corner.Center;
+            old.Monitors = MonitorMode.All;
+            old.Save(path);
+            var back = AppSettings.Load(path);
+            Assert.Equal(VisualizerStyle.Ring, back.Style);
+            Assert.Equal(Corner.Center, back.ClockCorner);
+            Assert.Equal(MonitorMode.All, back.Monitors);
+        }
         finally { File.Delete(path); }
     }
 

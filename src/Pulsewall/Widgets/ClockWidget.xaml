@@ -1,0 +1,21 @@
+<UserControl x:Class="Pulsewall.Widgets.ClockWidget"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             IsHitTestVisible="False">
+    <UserControl.CacheMode>
+        <!-- Cache the finished clock (shadow included) as a texture: when the visualizer redraws
+             underneath, WPF just blends this image instead of re-running the blur every frame. -->
+        <BitmapCache SnapsToDevicePixels="True" />
+    </UserControl.CacheMode>
+    <StackPanel x:Name="Root" Margin="24">
+        <StackPanel.Effect>
+            <!-- Soft shadow keeps white text readable on bright wallpapers. -->
+            <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.55" Color="Black" />
+        </StackPanel.Effect>
+        <StackPanel Orientation="Horizontal" x:Name="TimeRow">
+            <TextBlock x:Name="TimeText" Foreground="White" />
+            <TextBlock x:Name="SuffixText" Foreground="#CCFFFFFF" Margin="8,0,0,0" VerticalAlignment="Bottom" />
+        </StackPanel>
+        <TextBlock x:Name="DateText" Foreground="#D9FFFFFF" />
+    </StackPanel>
+</UserControl>

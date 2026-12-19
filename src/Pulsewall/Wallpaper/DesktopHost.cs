@@ -1,34 +1,55 @@
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Pulsewall.Core;
+using Drawing = System.Drawing;
 using WinForms = System.Windows.Forms;
 
 namespace Pulsewall.Wallpaper;
 
 /// <summary>
-/// Puts a WPF window on the desktop's wallpaper layer, behind the icons.
+/// Puts one WPF window per covered monitor on the desktop's wallpaper layer, behind the icons.
 /// Handles both shell layouts:
 ///  - classic (Win10 / Win11 before 24H2): a WorkerW sibling of the icon host is created by message 0x052C;
-///  - newer (Win11 24H2+): WorkerW lives inside Progman and the icon view is layered, so we
-///    become a child of Progman placed just below SHELLDLL_DefView.
-/// It re-attaches automatically if Explorer restarts.
+///  - newer (Win11 24H2+): WorkerW lives inside Progman and the icon view is layered, so our windows
+///    become children of Progman placed just below SHELLDLL_DefView.
+/// Rebuilds itself if Explorer restarts or the monitor layout changes.
 /// </summary>
 public sealed class DesktopHost : IDisposable
 {
-    readonly Func<WallpaperWindow> _factory;
+    public delegate WallpaperWindow WindowFactory(Drawing.Rectangle bounds, Drawing.Rectangle virtualScreen, Drawing.Rectangle workArea);
+
+    readonly WindowFactory _factory;
     readonly DispatcherTimer _watchdog;
-    WallpaperWindow? _window;
-    IntPtr _hwnd, _parent;
-    bool _disposed;
+    readonly List<(WallpaperWindow Window, IntPtr Hwnd)> _windows = [];
+    IntPtr _parent;
+    MonitorMode _mode;
+    bool _dirty = true, _disposed;
 
-    public WallpaperWindow? Window => _window;
-    public event Action<WallpaperWindow>? WindowCreated;
+    public IReadOnlyList<WallpaperWindow> Windows => _windows.Select(w => w.Window).ToList();
 
-    public DesktopHost(Func<WallpaperWindow> factory)
+    /// <summary>Raised after the set of windows was (re)built.</summary>
+    public event Action? WindowsChanged;
+
+    public DesktopHost(WindowFactory factory, MonitorMode mode)
     {
         _factory = factory;
+        _mode = mode;
         _watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _watchdog.Tick += (_, _) => EnsureAttached();
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+    }
+
+    public MonitorMode Mode
+    {
+        get => _mode;
+        set
+        {
+            if (_mode == value) return;
+            _mode = value;
+            _dirty = true;
+            EnsureAttached();
+        }
     }
 
     public void Start()
@@ -37,68 +58,78 @@ public sealed class DesktopHost : IDisposable
         _watchdog.Start();
     }
 
+    void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        // Monitor plugged/unplugged, resolution or scaling changed. Give Explorer a moment to settle.
+        _dirty = true;
+        _watchdog.Dispatcher.InvokeAsync(async () =>
+        {
+            await Task.Delay(1200);
+            EnsureAttached();
+        });
+    }
+
+    bool AllHealthy() =>
+        _windows.Count > 0 && Native.IsWindow(_parent) &&
+        _windows.All(w => Native.IsWindow(w.Hwnd) && Native.GetParent(w.Hwnd) == _parent);
+
     void EnsureAttached()
     {
         if (_disposed) return;
-        if (_window != null && Native.IsWindow(_hwnd) && Native.IsWindow(_parent) && Native.GetParent(_hwnd) == _parent)
-            return;
+        if (!_dirty && AllHealthy()) return;
+        if (_windows.Count > 0 && !_dirty) Log.Write("Wallpaper layer lost (Explorer restarted?). Re-attaching.");
 
-        if (_window != null)
-        {
-            Log.Write("Wallpaper layer lost (Explorer restarted?). Re-attaching.");
-            try { _window.Close(); } catch { /* HWND may already be gone */ }
-            _window = null;
-        }
-
-        var window = _factory();
-        var helper = new WindowInteropHelper(window);
-        var hwnd = helper.EnsureHandle();
-
-        if (!TryAttach(hwnd, out var parent))
+        CloseAll();
+        var parent = FindDesktopParent(out var defView);
+        if (parent == IntPtr.Zero)
         {
             Log.Write("Could not find the desktop wallpaper layer yet; will retry.");
-            window.Close();
             return;
         }
 
-        _window = window;
-        _hwnd = hwnd;
+        var virt = WinForms.SystemInformation.VirtualScreen;
+        var screens = _mode == MonitorMode.All ? WinForms.Screen.AllScreens : [WinForms.Screen.PrimaryScreen!];
+        foreach (var screen in screens)
+        {
+            var window = _factory(screen.Bounds, virt, screen.WorkingArea);
+            var hwnd = new WindowInteropHelper(window).EnsureHandle();
+            MakeChild(hwnd);
+            Native.SetParent(hwnd, parent);
+            if (defView != IntPtr.Zero) // raised-desktop layout: sit right below the icons
+                Native.SetWindowPos(hwnd, defView, 0, 0, 0, 0, Native.SWP_NOACTIVATE | Native.SWP_NOSIZE | Native.SWP_NOMOVE);
+            window.Show();
+            var b = screen.Bounds;
+            // Parent coordinates start at the virtual-screen origin.
+            Native.SetWindowPos(hwnd, IntPtr.Zero, b.Left - virt.Left, b.Top - virt.Top, b.Width, b.Height,
+                Native.SWP_NOACTIVATE | Native.SWP_NOZORDER | Native.SWP_SHOWWINDOW | Native.SWP_FRAMECHANGED);
+            _windows.Add((window, hwnd));
+        }
+
         _parent = parent;
-        window.Show();
-        PlaceOnPrimaryMonitor();
-        WindowCreated?.Invoke(window);
+        _dirty = false;
+        Log.Write($"Covering {_windows.Count} monitor(s) ({(defView != IntPtr.Zero ? "raised-desktop" : "classic")} layout).");
+        WindowsChanged?.Invoke();
     }
 
-    bool TryAttach(IntPtr hwnd, out IntPtr parent)
+    /// <summary>Returns the window our wallpaper windows must be children of.</summary>
+    static IntPtr FindDesktopParent(out IntPtr raisedDefView)
     {
-        parent = IntPtr.Zero;
+        raisedDefView = IntPtr.Zero;
         var progman = Native.FindWindow("Progman", null);
-        if (progman == IntPtr.Zero) return false;
+        if (progman == IntPtr.Zero) return IntPtr.Zero;
 
         // Ask Explorer to create the WorkerW that sits behind the icons.
         Native.SendMessageTimeout(progman, 0x052C, new IntPtr(0xD), new IntPtr(0x1), Native.SMTO_NORMAL, 1000, out _);
         Native.SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, Native.SMTO_NORMAL, 1000, out _);
 
-        // Become a child window, not a popup, and stay out of Alt+Tab / focus.
-        var style = (long)Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
-        style = (style & ~Native.WS_POPUP) | Native.WS_CHILD;
-        Native.SetWindowLongPtr(hwnd, Native.GWL_STYLE, new IntPtr(style));
-        var ex = (long)Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
-        ex = (ex & ~Native.WS_EX_APPWINDOW) | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TRANSPARENT;
-        Native.SetWindowLongPtr(hwnd, Native.GWL_EXSTYLE, new IntPtr(ex));
-
-        var defViewInProgman = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
-        if (defViewInProgman != IntPtr.Zero && Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null) != IntPtr.Zero)
+        var defView = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (defView != IntPtr.Zero && Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null) != IntPtr.Zero)
         {
-            // Raised-desktop layout (Win11 24H2+).
-            Native.SetParent(hwnd, progman);
-            Native.SetWindowPos(hwnd, defViewInProgman, 0, 0, 0, 0, Native.SWP_NOACTIVATE | 0x0001 /*NOSIZE*/ | 0x0002 /*NOMOVE*/);
-            parent = progman;
-            Log.Write("Attached to Progman below SHELLDLL_DefView (raised-desktop layout).");
-            return true;
+            raisedDefView = defView;
+            return progman;
         }
 
-        // Classic layout: find the top-level window holding the icons, the WorkerW after it is ours.
+        // Classic layout: find the top-level window holding the icons; the WorkerW after it is ours.
         IntPtr workerW = IntPtr.Zero;
         Native.EnumWindows((top, _) =>
         {
@@ -106,25 +137,27 @@ public sealed class DesktopHost : IDisposable
                 workerW = Native.FindWindowEx(IntPtr.Zero, top, "WorkerW", null);
             return true;
         }, IntPtr.Zero);
-
-        if (workerW == IntPtr.Zero) return false;
-        Native.SetParent(hwnd, workerW);
-        parent = workerW;
-        Log.Write("Attached to WorkerW (classic layout).");
-        return true;
+        return workerW;
     }
 
-    /// <summary>Covers the primary monitor. Parent coordinates start at the virtual-screen origin.</summary>
-    public void PlaceOnPrimaryMonitor()
+    /// <summary>Child window, not a popup; never in Alt+Tab, never takes focus or clicks.</summary>
+    static void MakeChild(IntPtr hwnd)
     {
-        if (_window == null) return;
-        var screen = WinForms.Screen.PrimaryScreen!;
-        var virt = WinForms.SystemInformation.VirtualScreen;
-        var b = screen.Bounds;
-        Native.SetWindowPos(_hwnd, IntPtr.Zero, b.Left - virt.Left, b.Top - virt.Top, b.Width, b.Height,
-            Native.SWP_NOACTIVATE | Native.SWP_NOZORDER | Native.SWP_SHOWWINDOW | Native.SWP_FRAMECHANGED);
-        // Keep the bars above the taskbar.
-        _window.SetReservedBottomPixels(b.Bottom - screen.WorkingArea.Bottom);
+        var style = (long)Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
+        style = (style & ~Native.WS_POPUP) | Native.WS_CHILD;
+        Native.SetWindowLongPtr(hwnd, Native.GWL_STYLE, new IntPtr(style));
+        var ex = (long)Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+        ex = (ex & ~Native.WS_EX_APPWINDOW) | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TRANSPARENT;
+        Native.SetWindowLongPtr(hwnd, Native.GWL_EXSTYLE, new IntPtr(ex));
+    }
+
+    void CloseAll()
+    {
+        foreach (var (window, _) in _windows)
+        {
+            try { window.Close(); } catch { /* HWND may already be gone with Explorer */ }
+        }
+        _windows.Clear();
     }
 
     public void Dispose()
@@ -132,8 +165,8 @@ public sealed class DesktopHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         _watchdog.Stop();
-        try { _window?.Close(); } catch { }
-        _window = null;
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        CloseAll();
         RepaintDesktop();
     }
 
