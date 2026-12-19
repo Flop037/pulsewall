@@ -6,7 +6,16 @@ namespace Pulsewall.Core;
 /// <summary>Where a widget sat on the screen in v2 settings files; now only read to migrate old files.</summary>
 public enum Corner { TopLeft, TopRight, BottomLeft, BottomRight, Center }
 
-public enum VisualizerStyle { Bars, Ring, Wave }
+public enum VisualizerStyle { Bars, Ring, Wave, Orb, Orbit, Mountains, Strings }
+
+public static class VisualizerStyles
+{
+    /// <summary>Styles drawn as a square placed anywhere on the screen; the rest fill a strip along the bottom.</summary>
+    public static bool IsCentred(this VisualizerStyle s) => s is VisualizerStyle.Ring or VisualizerStyle.Orb or VisualizerStyle.Orbit;
+}
+
+/// <summary>Look of the animated backdrop.</summary>
+public enum BackdropStyle { Glow, Aurora, Gradient, Dust, Solid }
 
 public enum BarShape { Rounded, Square, Blocks, Lines, Dots }
 
@@ -32,6 +41,13 @@ public sealed record WidgetPos(double X, double Y)
     public WidgetPos Clamped() => new(Clamp01(X), Clamp01(Y));
 
     static double Clamp01(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
+
+    /// <summary>
+    /// The nine spots of the corner picker: row 0..2 (top, middle, bottom), column 0..2 (left, centre, right).
+    /// <paramref name="bottomY"/> lets the bottom row sit above a visualizer strip.
+    /// </summary>
+    public static WidgetPos Preset(int row, int col, double bottomY = 0.95) =>
+        new(col switch { 0 => 0.03, 1 => 0.5, _ => 0.97 }, row switch { 0 => 0.05, 1 => 0.5, _ => bottomY });
 
     public static WidgetPos FromCorner(Corner c) => c switch
     {
@@ -99,6 +115,7 @@ public sealed class AppSettings
     // --- Background ---
     public BackgroundMode Background { get; set; } = BackgroundMode.Animated;
     public AppTheme Theme { get; set; } = AppTheme.Dark;
+    public BackdropStyle BackdropStyle { get; set; } = BackdropStyle.Glow;
     /// <summary>How fast the animated backdrop drifts: 0 = still, 1 = calm, 2 = lively.</summary>
     public double BackdropMotion { get; set; } = 1;
     /// <summary>The backdrop glows a little brighter with the bass.</summary>
@@ -126,6 +143,10 @@ public sealed class AppSettings
     /// <summary>Stop drawing while a full-screen game or video covers the desktop.</summary>
     public bool AutoPauseFullscreen { get; set; } = true;
     public bool Paused { get; set; }
+
+    /// <summary>Y of the corner picker's bottom row: above the bars or wave, or near the bottom for centred styles.</summary>
+    [JsonIgnore]
+    public double BottomRowY => Style.IsCentred() ? 0.95 : Math.Round(Math.Clamp(1 - HeightPercent / 100 - 0.05, 0.4, 0.95), 3);
 
     public static readonly Palette[] Palettes =
     [
@@ -169,6 +190,7 @@ public sealed class AppSettings
         if (!Enum.IsDefined(Monitors)) Monitors = MonitorMode.Primary;
         if (!Enum.IsDefined(Background)) Background = BackgroundMode.Animated;
         if (!Enum.IsDefined(Theme)) Theme = AppTheme.Dark;
+        if (!Enum.IsDefined(BackdropStyle)) BackdropStyle = BackdropStyle.Glow;
         ClockPos = (ClockPos ?? WidgetPos.FromCorner(ClockCorner)).Clamped();
         CardPos = (CardPos ?? WidgetPos.FromCorner(NowPlayingCorner)).Clamped();
         RingPos = (RingPos ?? new WidgetPos(0.5, 0.5)).Clamped();

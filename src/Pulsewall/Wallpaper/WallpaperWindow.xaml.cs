@@ -70,7 +70,7 @@ public partial class WallpaperWindow : Window
         bool animated = settings.Background == BackgroundMode.Animated;
         BackdropLayer.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
         BackgroundLayer.Visibility = animated ? Visibility.Collapsed : Visibility.Visible;
-        BackdropLayer.Apply(look.From, look.To, settings.Theme, settings.BackdropMotion);
+        BackdropLayer.Apply(look.From, look.To, settings.Theme, settings.BackdropMotion, settings.BackdropStyle);
         BackdropLayer.SetRunning(animated);
         if (!animated && !_wallpaperLoaded) LoadWallpaper();
 
@@ -113,7 +113,7 @@ public partial class WallpaperWindow : Window
         double reserved = Reserved;
         double size = h * _settings.HeightPercent / 100.0;
 
-        if (_settings.Style == VisualizerStyle.Ring)
+        if (_settings.Style.IsCentred())
         {
             double usableH = h - reserved;
             double d = Math.Clamp(size * 2, 160, Math.Min(w, usableH) * 0.9);

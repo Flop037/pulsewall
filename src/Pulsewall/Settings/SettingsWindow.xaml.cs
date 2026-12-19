@@ -64,6 +64,7 @@ public partial class SettingsWindow : Window
         BuildStyleChoices();
         BuildPaletteChoices();
         Choices(BackgroundChoices, ["Animated backdrop", "Windows wallpaper"], (int)_s.Background, i => _s.Background = (BackgroundMode)i);
+        Choices(BackdropChoices, ["Glow", "Aurora", "Gradient", "Dust", "Solid"], (int)_s.BackdropStyle, i => _s.BackdropStyle = (BackdropStyle)i);
         Choices(ThemeChoices, ["Dark", "Bright"], (int)_s.Theme, i => _s.Theme = (AppTheme)i);
         Choices(ClockChoices, ["Stacked", "Minimal", "Mono"], (int)_s.ClockStyle, i => _s.ClockStyle = (ClockStyle)i);
 
@@ -151,24 +152,25 @@ public partial class SettingsWindow : Window
     /// <summary>Labels, enabled states and the preview after any change.</summary>
     void Refresh()
     {
-        bool ring = _s.Style == VisualizerStyle.Ring, bars = _s.Style == VisualizerStyle.Bars;
-        BarCountLabel.Text = ring ? $"Spokes per side: {_s.BarCount}" : $"Bands: {_s.BarCount}";
-        HeightLabel.Text = ring ? $"Ring size: {_s.HeightPercent:0}%" : $"Height: {_s.HeightPercent:0}% of the screen";
+        bool ring = _s.Style.IsCentred(), bars = _s.Style is VisualizerStyle.Bars or VisualizerStyle.Strings;
+        BarCountLabel.Text = _s.Style == VisualizerStyle.Ring ? $"Spokes per side: {_s.BarCount}" : $"Bands: {_s.BarCount}";
+        HeightLabel.Text = ring ? $"Size: {_s.HeightPercent:0}%" : $"Height: {_s.HeightPercent:0}% of the screen";
         SpacingLabel.Text = $"Spacing: {_s.Spacing * 100:0}%";
         SensitivityLabel.Text = $"Sensitivity: {_s.Sensitivity:0.0}×";
         MotionLabel.Text = "Movement: " + (_s.BackdropMotion < 0.05 ? "still" : _s.BackdropMotion < 0.7 ? "very calm" : _s.BackdropMotion < 1.4 ? "calm" : "lively");
-        MirrorBox.IsEnabled = PeaksBox.IsEnabled = bars;
-        SpacingSlider.IsEnabled = _s.Style != VisualizerStyle.Wave;
+        MirrorBox.IsEnabled = bars;
+        PeaksBox.IsEnabled = _s.Style == VisualizerStyle.Bars;
+        SpacingSlider.IsEnabled = _s.Style is not (VisualizerStyle.Wave or VisualizerStyle.Mountains or VisualizerStyle.Orb);
         ToBox.IsEnabled = SingleColourBox.IsChecked != true;
         bool animated = _s.Background == BackgroundMode.Animated;
-        MotionSlider.IsEnabled = ReactsBox.IsEnabled = ThemeChoices.IsEnabled = animated;
+        MotionSlider.IsEnabled = ReactsBox.IsEnabled = ThemeChoices.IsEnabled = BackdropChoices.IsEnabled = animated;
         ClockChoices.IsEnabled = Use24hBox.IsEnabled = _s.ShowClock;
         FromSwatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_s.BarColor));
         ToSwatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor));
 
         var look = VisualizerView.LookOf(_s);
         PreviewVisualizer.Apply(look);
-        PreviewBackdrop.Apply(look.From, look.To, _s.Theme, _s.BackdropMotion);
+        PreviewBackdrop.Apply(look.From, look.To, _s.Theme, _s.BackdropMotion, _s.BackdropStyle);
         PreviewBackdrop.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
         PreviewWallpaper.Visibility = animated ? Visibility.Collapsed : Visibility.Visible;
         PreviewVisualizer.Visibility = _s.Paused ? Visibility.Hidden : Visibility.Visible;
@@ -197,7 +199,7 @@ public partial class SettingsWindow : Window
 
     void BuildStyleChoices()
     {
-        Choices(StyleChoices, ["Bars", "Ring", "Wave"], (int)_s.Style, i =>
+        Choices(StyleChoices, ["Bars", "Ring", "Wave", "Orb", "Orbit", "Mountains", "Strings"], (int)_s.Style, i =>
         {
             _s.Style = (VisualizerStyle)i;
             Dispatcher.InvokeAsync(BuildShapeChoices);
@@ -217,8 +219,12 @@ public partial class SettingsWindow : Window
             case VisualizerStyle.Wave:
                 Choices(ShapeChoices, ["Filled", "Line", "Mirrored"], (int)_s.WaveShape, i => _s.WaveShape = (WaveShape)i);
                 break;
-            default:
+            case VisualizerStyle.Bars:
                 Choices(ShapeChoices, ["Rounded", "Square", "Blocks", "Lines", "Dots"], (int)_s.BarShape, i => _s.BarShape = (BarShape)i);
+                break;
+            default:
+                ShapeChoices.Children.Clear();
+                ShapeChoices.Children.Add(new TextBlock { Text = "This style has one shape. Try the colours, size and glow.", Opacity = 0.6 });
                 break;
         }
         _loading = wasLoading;
@@ -270,7 +276,7 @@ public partial class SettingsWindow : Window
     {
         double w = PreviewRoot.ActualWidth, h = PreviewRoot.ActualHeight;
         if (w <= 0) return;
-        if (_s.Style == VisualizerStyle.Ring)
+        if (_s.Style.IsCentred())
         {
             double d = h * 0.92;
             PreviewVisualizer.Width = PreviewVisualizer.Height = d;
@@ -315,7 +321,50 @@ public partial class SettingsWindow : Window
     void BuildLayoutPage()
     {
         BuildScreenMap();
+        BuildCornerPickers();
         BuildLayoutCanvas();
+    }
+
+    static readonly string[,] SpotNames =
+    {
+        { "Top left", "Top centre", "Top right" },
+        { "Middle left", "Centre", "Middle right" },
+        { "Bottom left", "Bottom centre", "Bottom right" },
+    };
+
+    /// <summary>A 3×3 grid per widget: one click puts it in a corner, an edge middle or the centre.</summary>
+    void BuildCornerPickers()
+    {
+        CornerPickers.Children.Clear();
+        double bottom = _s.BottomRowY;
+        if (_s.ShowClock) Add("Clock", _s.ClockPos!, bottom, p => _s.ClockPos = p);
+        if (_s.ShowNowPlaying) Add("Now playing", _s.CardPos!, bottom, p => _s.CardPos = p);
+        if (_s.Style.IsCentred()) Add(_s.Style.ToString(), _s.RingPos!, 0.95, p => _s.RingPos = p,
+            col => col switch { 0 => 0.25, 1 => 0.5, _ => 0.75 }, row => row switch { 0 => 0.3, 1 => 0.5, _ => 0.7 });
+        if (CornerPickers.Children.Count == 0)
+            CornerPickers.Children.Add(new TextBlock { Text = "Turn on the clock or the song card on the Widgets page to place them.", Opacity = 0.6 });
+
+        void Add(string title, WidgetPos current, double bottomY, Action<WidgetPos> pick,
+                 Func<int, double>? xOf = null, Func<int, double>? yOf = null)
+        {
+            var grid = new UniformGrid { Rows = 3, Columns = 3, Width = 132, Height = 84 };
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++)
+                {
+                    var spot = xOf != null && yOf != null
+                        ? new WidgetPos(xOf(c), yOf(r))
+                        : WidgetPos.Preset(r, c, bottomY);
+                    bool on = Math.Abs(spot.X - current.X) < 0.005 && Math.Abs(spot.Y - current.Y) < 0.005;
+                    var b = new ToggleButton { IsChecked = on, Margin = new Thickness(2), Padding = new Thickness(0), ToolTip = SpotNames[r, c] };
+                    b.Click += (_, _) => Set(() => pick(spot));
+                    grid.Children.Add(b);
+                }
+            CornerPickers.Children.Add(new StackPanel
+            {
+                Margin = new Thickness(0, 0, 28, 8),
+                Children = { new TextBlock { Text = title, Margin = new Thickness(0, 0, 0, 6), Opacity = 0.85 }, grid },
+            });
+        }
     }
 
     static (WinForms.Screen[] All, List<int> Chosen) ScreensNow(AppSettings s)
@@ -389,17 +438,17 @@ public partial class SettingsWindow : Window
 
         // Taskbar strip and, for Bars/Wave, where the visualizer sits (fixed at the bottom).
         AddRect(0, ch - taskbar, cw, taskbar, new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)), "taskbar");
-        if (_s.Style != VisualizerStyle.Ring)
+        if (!_s.Style.IsCentred())
         {
             double vh = ch * _s.HeightPercent / 100;
-            AddRect(0, usableH - vh, cw, vh, tint, _s.Style == VisualizerStyle.Wave ? "wave" : "bars");
+            AddRect(0, usableH - vh, cw, vh, tint, _s.Style.ToString().ToLowerInvariant());
         }
         else
         {
             double d = Math.Clamp(ch * _s.HeightPercent / 100 * 2, 160 * k, Math.Min(cw, usableH) * 0.9);
             var p = _s.RingPos!;
             double l = Math.Clamp(p.X * cw - d / 2, 0, cw - d), t = Math.Clamp(p.Y * usableH - d / 2, 0, usableH - d);
-            AddChip("Ring", l, t, d, d, tint, round: true, (nl, nt) =>
+            AddChip(_s.Style.ToString(), l, t, d, d, tint, round: true, (nl, nt) =>
                 _s.RingPos = new WidgetPos((nl + d / 2) / cw, (nt + d / 2) / usableH).Clamped());
         }
 

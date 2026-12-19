@@ -23,7 +23,12 @@ public sealed class VisualizerView : FrameworkElement
     // Per-band brushes and pens, rebuilt only when the look or band count changes.
     Brush[] _fill = [], _solid = [];
     Pen[] _spoke = [];
-    Brush? _waveStroke, _waveFill;
+    Brush? _waveStroke, _waveFill, _orbCore, _orbHalo;
+    Brush[] _ridgeFill = [];
+    Pen? _orbPen, _orbPen2, _centrePen;
+    // Mountains: slower-falling copies of the levels for the ridges behind.
+    float[] _mid = [], _far = [];
+    static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
     Pen? _wavePen, _basePen;
     int _builtFor = -1;
     double _builtThickness = -1;
@@ -63,6 +68,15 @@ public sealed class VisualizerView : FrameworkElement
     {
         _levels = levels;
         _peaks = peaks;
+        if (_look.Style == VisualizerStyle.Mountains)
+        {
+            if (_mid.Length != levels.Length) { _mid = new float[levels.Length]; _far = new float[levels.Length]; }
+            for (int i = 0; i < levels.Length; i++)
+            {
+                _mid[i] = Math.Max(levels[i], _mid[i] * 0.975f);
+                _far[i] = Math.Max(levels[i], _far[i] * 0.99f);
+            }
+        }
         InvalidateVisual();
     }
 
@@ -101,6 +115,25 @@ public sealed class VisualizerView : FrameworkElement
         _waveFill = Frozen(fill);
         _wavePen = Frozen(new Pen(_waveStroke, _look.Wave == WaveShape.Line ? 4 : 2.5) { LineJoin = PenLineJoin.Round });
         _basePen = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.From, 0x40)), 1.5));
+
+        var core = new RadialGradientBrush { GradientOrigin = new Point(0.4, 0.35) };
+        core.GradientStops.Add(new GradientStop(Lerp(_look.To, Colors.White, 0.35), 0));
+        core.GradientStops.Add(new GradientStop(_look.From, 0.7));
+        core.GradientStops.Add(new GradientStop(WithAlpha(_look.From, 0xC0), 1));
+        _orbCore = Frozen(core);
+        _orbHalo = Frozen(new RadialGradientBrush(new GradientStopCollection
+        {
+            new(WithAlpha(_look.From, 0x70), 0.45), new(WithAlpha(_look.To, 0x00), 1),
+        }));
+        _orbPen = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.From, 0xB0)), 2));
+        _orbPen2 = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.To, 0x90)), 1.5));
+        _centrePen = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.From, 0x30)), 1));
+        _ridgeFill =
+        [
+            Frozen(new LinearGradientBrush(WithAlpha(_look.To, 0x50), WithAlpha(_look.To, 0x05), 90)),
+            Frozen(new LinearGradientBrush(WithAlpha(Lerp(_look.From, _look.To, 0.5), 0x80), WithAlpha(_look.From, 0x10), 90)),
+            Frozen(new LinearGradientBrush(WithAlpha(_look.From, 0xE0), WithAlpha(_look.From, 0x30), 90)),
+        ];
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -111,6 +144,10 @@ public sealed class VisualizerView : FrameworkElement
         {
             case VisualizerStyle.Ring: RenderRing(dc); break;
             case VisualizerStyle.Wave: RenderWave(dc); break;
+            case VisualizerStyle.Orb: RenderOrb(dc); break;
+            case VisualizerStyle.Orbit: RenderOrbit(dc); break;
+            case VisualizerStyle.Mountains: RenderMountains(dc); break;
+            case VisualizerStyle.Strings: RenderStrings(dc); break;
             default: RenderBars(dc); break;
         }
     }
@@ -323,6 +360,124 @@ public sealed class VisualizerView : FrameworkElement
         }
         line.Freeze();
         dc.DrawGeometry(null, _wavePen, line);
+    }
+
+    // ---------------- Orb ----------------
+
+    double Average(double from, double to)
+    {
+        int n = _levels.Length, a = (int)(n * from), b = Math.Max(a + 1, (int)(n * to));
+        double sum = 0;
+        for (int i = a; i < b && i < n; i++) sum += _levels[i];
+        return sum / (b - a);
+    }
+
+    /// <summary>A glowing ball that swells with the bass, with echo rings for the mids and highs.</summary>
+    void RenderOrb(DrawingContext dc)
+    {
+        double size = Math.Min(ActualWidth, ActualHeight), max = size / 2;
+        var c = new Point(ActualWidth / 2, ActualHeight / 2);
+        double bass = Average(0, 0.12), mid = Average(0.12, 0.5), high = Average(0.5, 1);
+        double r = max * (0.30 + 0.20 * bass);
+        dc.DrawEllipse(_orbHalo, null, c, r * 1.9, r * 1.9);
+        dc.DrawEllipse(_orbCore, null, c, r, r);
+        dc.PushOpacity(0.25 + 0.75 * mid);
+        double r2 = r * 1.18 + mid * max * 0.22;
+        dc.DrawEllipse(null, _orbPen, c, r2, r2);
+        dc.Pop();
+        dc.PushOpacity(0.15 + 0.85 * high);
+        double r3 = r * 1.4 + high * max * 0.32;
+        dc.DrawEllipse(null, _orbPen2, c, Math.Min(r3, max - 2), Math.Min(r3, max - 2));
+        dc.Pop();
+    }
+
+    // ---------------- Orbit ----------------
+
+    /// <summary>Concentric arcs, one per slice of the spectrum, that lengthen with their level and slowly rotate.</summary>
+    void RenderOrbit(DrawingContext dc)
+    {
+        const int rings = 7;
+        int n = _levels.Length;
+        double size = Math.Min(ActualWidth, ActualHeight), max = size / 2 - 6;
+        var c = new Point(ActualWidth / 2, ActualHeight / 2);
+        double inner = max * 0.28, step = (max - inner) / rings;
+        double t = Clock.Elapsed.TotalSeconds;
+        for (int j = 0; j < rings; j++)
+        {
+            double level = Average((double)j / rings, (double)(j + 1) / rings);
+            double radius = inner + step * (j + 0.5);
+            double sweep = 25 + level * 300;
+            double start = (j % 2 == 0 ? 1 : -1) * t * (14 + j * 5) + j * 47;
+            var color = BandColor(j * n / rings, n);
+            var pen = new Pen(new SolidColorBrush(WithAlpha(color, (byte)(90 + 165 * level))),
+                Math.Max(1.5, step * (1 - _look.Spacing) * (0.35 + 0.65 * level)))
+            { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            pen.Freeze();
+            dc.DrawEllipse(null, _basePen, c, radius, radius);
+            dc.DrawGeometry(null, pen, Arc(c, radius, start, sweep));
+        }
+    }
+
+    static StreamGeometry Arc(Point c, double r, double startDeg, double sweepDeg)
+    {
+        double a0 = startDeg * Math.PI / 180, a1 = (startDeg + sweepDeg) * Math.PI / 180;
+        var g = new StreamGeometry();
+        using (var ctx = g.Open())
+        {
+            ctx.BeginFigure(Polar(c, r, a0), false, false);
+            ctx.ArcTo(Polar(c, r, a1), new Size(r, r), 0, sweepDeg > 180, SweepDirection.Clockwise, true, true);
+        }
+        g.Freeze();
+        return g;
+    }
+
+    // ---------------- Mountains ----------------
+
+    /// <summary>Three layered ridges: the live levels in front, slower-falling echoes behind.</summary>
+    void RenderMountains(DrawingContext dc)
+    {
+        int n = _levels.Length;
+        if (_mid.Length != n) return;
+        double w = ActualWidth, h = ActualHeight, side = w * 0.02;
+        double slot = (w - 2 * side) / Math.Max(1, n - 1);
+        float[][] layers = [_far, _mid, _levels];
+        double[] scale = [0.95, 0.85, 0.75];
+        for (int l = 0; l < 3; l++)
+        {
+            var pts = new Point[n];
+            for (int i = 0; i < n; i++) pts[i] = new Point(side + i * slot, h - layers[l][i] * h * scale[l]);
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
+            {
+                ctx.BeginFigure(new Point(0, h), true, true);
+                ctx.LineTo(new Point(0, pts[0].Y), false, false);
+                ctx.LineTo(pts[0], false, false);
+                AddSmoothCurve(ctx, pts, closed: false);
+                ctx.LineTo(new Point(w, pts[^1].Y), false, false);
+                ctx.LineTo(new Point(w, h), false, false);
+            }
+            g.Freeze();
+            dc.DrawGeometry(_ridgeFill[l], null, g);
+        }
+    }
+
+    // ---------------- Strings ----------------
+
+    /// <summary>Thin lines growing up and down from a centre line, like a recorded waveform.</summary>
+    void RenderStrings(DrawingContext dc)
+    {
+        int n = _levels.Length;
+        double w = ActualWidth, h = ActualHeight, side = w * 0.04, mid = h / 2;
+        double slot = (w - 2 * side) / n;
+        double lw = Math.Clamp(slot * (1 - _look.Spacing), 1.5, 14);
+        dc.DrawLine(_centrePen, new Point(side, mid), new Point(w - side, mid));
+        for (int k = 0; k < n; k++)
+        {
+            int band = _look.Mirror ? MirrorBand(k, n) : k;
+            double half = Math.Max(_levels[band] * (h / 2 - 2), lw / 2);
+            double x = side + k * slot + (slot - lw) / 2;
+            dc.DrawRoundedRectangle(_solid[band], null, new Rect(x, mid - half, lw, half * 2), lw / 2, lw / 2);
+        }
     }
 
     /// <summary>Catmull-Rom spline through the points, as cubic Béziers (wrapping around when closed).</summary>

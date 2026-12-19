@@ -371,3 +371,31 @@ public class V3SettingsTests
         Assert.Equal([0], ScreenChoice.Select(unplugged, [@"\\.\DISPLAY1"], MonitorMode.Primary));
     }
 }
+
+public class V4Tests
+{
+    [Fact]
+    public void Presets_CoverCornersEdgesAndCentre()
+    {
+        Assert.Equal(new WidgetPos(0.03, 0.05), WidgetPos.Preset(0, 0));
+        Assert.Equal(new WidgetPos(0.5, 0.5), WidgetPos.Preset(1, 1));
+        Assert.Equal(new WidgetPos(0.97, 0.7), WidgetPos.Preset(2, 2, 0.7));
+    }
+
+    [Fact]
+    public void BottomRow_SitsAboveTheBars_ButNotForCentredStyles()
+    {
+        var s = new AppSettings { Style = VisualizerStyle.Bars, HeightPercent = 26 };
+        Assert.Equal(0.69, s.BottomRowY, 3);
+        s.Style = VisualizerStyle.Orb;
+        Assert.Equal(0.95, s.BottomRowY);
+    }
+
+    [Theory]
+    [InlineData(VisualizerStyle.Ring, true)]
+    [InlineData(VisualizerStyle.Orb, true)]
+    [InlineData(VisualizerStyle.Orbit, true)]
+    [InlineData(VisualizerStyle.Mountains, false)]
+    [InlineData(VisualizerStyle.Strings, false)]
+    public void CentredStyles(VisualizerStyle style, bool centred) => Assert.Equal(centred, style.IsCentred());
+}

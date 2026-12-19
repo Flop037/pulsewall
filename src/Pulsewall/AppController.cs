@@ -173,13 +173,22 @@ public sealed class AppController : IDisposable
     {
         if (_settingsWindow != null)
         {
-            _settingsWindow.Activate();
+            BringToFront(_settingsWindow);
             return;
         }
         _settingsWindow = new SettingsWindow(_settings, OnSettingsChanged);
         _settingsWindow.Closed += (_, _) => { _settingsWindow = null; Save(); };
         _settingsWindow.Show();
-        _settingsWindow.Activate();
+        BringToFront(_settingsWindow);
+    }
+
+    /// <summary>Windows won't let a background app take focus; briefly going topmost still puts it in front.</summary>
+    static void BringToFront(Window w)
+    {
+        if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+        w.Topmost = true;
+        w.Activate();
+        w.Topmost = false;
     }
 
     bool Current(TrayToggle t) => t switch

@@ -119,6 +119,8 @@
                                    Style="{StaticResource Hint}" />
                         <TextBlock Text="BACKGROUND" Style="{StaticResource Group}" />
                         <WrapPanel x:Name="BackgroundChoices" />
+                        <TextBlock Text="STYLE" Style="{StaticResource Group}" />
+                        <WrapPanel x:Name="BackdropChoices" />
                         <TextBlock Text="MODE" Style="{StaticResource Group}" />
                         <WrapPanel x:Name="ThemeChoices" />
                         <TextBlock x:Name="MotionLabel" Margin="0,18,0,0" />
@@ -142,11 +144,13 @@
                     <!-- LAYOUT -->
                     <StackPanel x:Name="PageLayout" Visibility="Collapsed">
                         <TextBlock Text="Layout &amp; screens" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="Click the screens Pulsewall should use. Then drag the clock, the song card and the ring wherever you want them."
+                        <TextBlock Text="Click the screens Pulsewall should use. Then pick a spot for each widget, or drag it anywhere in the picture below."
                                    Style="{StaticResource Hint}" />
                         <TextBlock Text="SCREENS" Style="{StaticResource Group}" />
                         <Canvas x:Name="ScreenMap" Height="150" />
-                        <TextBlock Text="POSITIONS" Style="{StaticResource Group}" />
+                        <TextBlock Text="QUICK POSITIONS" Style="{StaticResource Group}" />
+                        <WrapPanel x:Name="CornerPickers" />
+                        <TextBlock Text="DRAG TO PLACE" Style="{StaticResource Group}" />
                         <Border x:Name="LayoutFrame" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="8"
                                 HorizontalAlignment="Left" Background="#0DFFFFFF">
                             <Canvas x:Name="LayoutCanvas" ClipToBounds="True" />
