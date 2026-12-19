@@ -45,7 +45,7 @@ public sealed class SavedLayout
     }
 }
 
-public enum WidgetKind { Calendar, System, Note, Countdown, Battery, Custom }
+public enum WidgetKind { Calendar, System, Note, Countdown, Battery, Custom, Player }
 
 public enum BlockKind { Text, Image, Line, Space }
 public enum BlockFont { Clean, Light, Bold, Mono, Serif }
@@ -84,6 +84,7 @@ public sealed class WidgetItem
     {
         WidgetKind.System => "System (CPU & RAM)",
         WidgetKind.Custom => "Custom (build your own)",
+        WidgetKind.Player => "Music player",
         _ => k.ToString(),
     };
 }

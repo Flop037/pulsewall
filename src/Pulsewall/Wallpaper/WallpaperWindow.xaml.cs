@@ -46,7 +46,12 @@ public partial class WallpaperWindow : Window
         WidgetLayer.Children.Add(_card);
 
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
-        Closed += (_, _) => SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        Closed += (_, _) =>
+        {
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            foreach (var p in _players.Values) p.Close();
+            _players.Clear();
+        };
         SizeChanged += (_, _) => Relayout();
         DpiChanged += (_, _) => Relayout();
         // Widget sizes change with the time and the track: keep them at their anchor.
@@ -90,17 +95,38 @@ public partial class WallpaperWindow : Window
     }
 
     readonly Dictionary<string, ExtraWidget> _extras = [];
+    readonly Dictionary<string, PlayerWindow> _players = [];
 
     /// <summary>Adds, updates and removes the user's extra widgets to match the settings.</summary>
     void SyncExtras(AppSettings settings, Color accent)
     {
-        var wanted = settings.Extras.Select(e => e.Id).ToHashSet();
+        // Music players are separate clickable windows; everything else is drawn on the wallpaper.
+        var players = settings.Extras.Where(e => e.Kind == WidgetKind.Player).Select(e => e.Id).ToHashSet();
+        foreach (var id in _players.Keys.Where(id => !players.Contains(id)).ToList())
+        {
+            _players[id].Close();
+            _players.Remove(id);
+        }
+        foreach (var item in settings.Extras.Where(e => e.Kind == WidgetKind.Player))
+        {
+            if (!_players.TryGetValue(item.Id, out var player))
+            {
+                player = new PlayerWindow();
+                player.SizeChanged += (_, _) => PlaceWidgets();
+                player.Show();
+                _players[item.Id] = player;
+            }
+            player.Apply(settings.Theme, accent);
+            player.SetTrack(_track);
+        }
+
+        var wanted = settings.Extras.Where(e => e.Kind != WidgetKind.Player).Select(e => e.Id).ToHashSet();
         foreach (var id in _extras.Keys.Where(id => !wanted.Contains(id)).ToList())
         {
             WidgetLayer.Children.Remove(_extras[id]);
             _extras.Remove(id);
         }
-        foreach (var item in settings.Extras)
+        foreach (var item in settings.Extras.Where(e => e.Kind != WidgetKind.Player))
         {
             if (!_extras.TryGetValue(item.Id, out var widget))
             {
@@ -119,6 +145,7 @@ public partial class WallpaperWindow : Window
         _track = track;
         _card.Show(track);
         foreach (var w in _extras.Values) w.SetTrack(track);
+        foreach (var p in _players.Values) p.SetTrack(track);
     }
 
     TrackInfo? _track;
@@ -181,7 +208,16 @@ public partial class WallpaperWindow : Window
         Place(_clock, _settings.ClockPos);
         Place(_card, _settings.CardPos);
         foreach (var item in _settings.Extras)
+        {
             if (_extras.TryGetValue(item.Id, out var widget)) Place(widget, item.Pos);
+            if (_players.TryGetValue(item.Id, out var player) && item.Pos != null && player.ActualWidth > 0)
+            {
+                // Same placement maths, then turned into screen pixels for the separate window.
+                var (left, top) = item.Pos.Place(player.ActualWidth, player.ActualHeight, w, h, Edge);
+                double s = Scale;
+                player.MoveTo(_bounds.Left + (int)Math.Round(left * s), _bounds.Top + (int)Math.Round(top * s));
+            }
+        }
 
         void Place(FrameworkElement e, WidgetPos? pos)
         {

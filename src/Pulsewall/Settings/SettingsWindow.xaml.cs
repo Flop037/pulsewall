@@ -850,6 +850,7 @@ public partial class SettingsWindow : Window
                 WidgetKind.System => (0.13, 0.15),
                 WidgetKind.Countdown => (0.14, 0.1),
                 WidgetKind.Custom => (0.15, 0.13),
+                WidgetKind.Player => (0.19, 0.1),
                 _ => (0.12, 0.08),
             };
             double w = cw * fw, h = ch * fh;

@@ -8,6 +8,8 @@ using SessionManager = Windows.Media.Control.GlobalSystemMediaTransportControlsS
 
 namespace Pulsewall.Media;
 
+public enum MediaCommand { Previous, PlayPause, Next }
+
 public sealed record TrackInfo(string Title, string Artist, BitmapSource? Cover, bool IsPlaying, string SourceApp);
 
 /// <summary>
@@ -27,7 +29,35 @@ public sealed class NowPlayingService : IDisposable
     /// <summary>Raised on the UI thread. Null means nothing is playing.</summary>
     public event Action<TrackInfo?>? TrackChanged;
 
-    public NowPlayingService(Dispatcher dispatcher) => _dispatcher = dispatcher;
+    public NowPlayingService(Dispatcher dispatcher)
+    {
+        _dispatcher = dispatcher;
+        Instance = this;
+    }
+
+    /// <summary>The running service, for the music player widget's buttons.</summary>
+    public static NowPlayingService? Instance { get; private set; }
+
+    /// <summary>Asks the app that's playing to go back, play/pause or skip. Returns false if nothing answered.</summary>
+    public async Task<bool> SendAsync(MediaCommand command)
+    {
+        var session = _session ?? _manager?.GetCurrentSession();
+        if (session == null) return false;
+        try
+        {
+            return command switch
+            {
+                MediaCommand.Previous => await session.TrySkipPreviousAsync(),
+                MediaCommand.Next => await session.TrySkipNextAsync(),
+                _ => await session.TryTogglePlayPauseAsync(),
+            };
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Media command {command} failed: {ex.Message}");
+            return false;
+        }
+    }
 
     public async Task StartAsync()
     {
