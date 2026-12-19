@@ -12,7 +12,8 @@ public static class Autostart
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string ValueName = "Pulsewall";
 
-    static string Command => $"\"{Environment.ProcessPath}\"";
+    // --background: starting with Windows shouldn't pop up the settings window.
+    static string Command => $"\"{Environment.ProcessPath}\" --background";
 
     public static bool IsEnabled()
     {
