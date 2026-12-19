@@ -13,6 +13,9 @@ public partial class App : Application
     RegisteredWaitHandle? _showWait;
     const string ShowEventName = @"Local\Pulsewall.ShowSettings";
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool AllowSetForegroundWindow(int processId);
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -21,7 +24,14 @@ public partial class App : Application
         if (!_ownsMutex)
         {
             // Already running (e.g. clicked again on the taskbar or Start menu): ask that copy to show Settings.
-            if (!background && EventWaitHandle.TryOpenExisting(ShowEventName, out var show)) using (show) show.Set();
+            if (!background && EventWaitHandle.TryOpenExisting(ShowEventName, out var show))
+            {
+                // Windows only lets the app you just clicked come to the front. Pass that right on to the
+                // running copy, or Settings opens behind whatever window you're using.
+                foreach (var other in System.Diagnostics.Process.GetProcessesByName("Pulsewall"))
+                    if (other.Id != Environment.ProcessId) AllowSetForegroundWindow(other.Id);
+                using (show) show.Set();
+            }
             Shutdown();
             return;
         }
