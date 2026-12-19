@@ -22,7 +22,9 @@ public sealed class Backdrop : Grid
     readonly Rectangle _vignette = new() { IsHitTestVisible = false };
     readonly List<ScaleTransform> _breathers = [];
     readonly List<AnimationClock> _clocks = [];
-    Color _from = Colors.OrangeRed, _to = Colors.Orange;
+    Color[] _colors = [Colors.OrangeRed, Colors.Orange];
+    Color _from => _colors[0];
+    Color _to => _colors[^1];
     AppTheme _theme = AppTheme.Dark;
     BackdropStyle _style = BackdropStyle.Glow;
     double _motion = 1, _pulse;
@@ -36,16 +38,18 @@ public sealed class Backdrop : Grid
         SizeChanged += (_, _) => Rebuild();
     }
 
-    public void Apply(Color from, Color to, AppTheme theme, double motion, BackdropStyle style = BackdropStyle.Glow)
+    public void Apply(Color[] colors, AppTheme theme, double motion, BackdropStyle style = BackdropStyle.Glow)
     {
-        if (_built && from == _from && to == _to && theme == _theme && style == _style && Math.Abs(motion - _motion) < 0.001) return;
-        _from = from;
-        _to = to;
+        if (_built && colors.SequenceEqual(_colors) && theme == _theme && style == _style && Math.Abs(motion - _motion) < 0.001) return;
+        _colors = colors.Length > 0 ? colors : [Colors.OrangeRed];
         _theme = theme;
         _motion = motion;
         _style = style;
         Rebuild();
     }
+
+    /// <summary>Colour at t (0..1) along the palette.</summary>
+    Color At(double t) => Palettes.Sample(_colors, t);
 
     /// <summary>Stops the drift while nothing can see it (paused, or a full-screen app covers it).</summary>
     public void SetRunning(bool running)
@@ -116,7 +120,7 @@ public sealed class Backdrop : Grid
 
     void BuildGlow(double w, double h)
     {
-        Color[] colors = [_from, _to, Blend(_from, _to)];
+        Color[] colors = [At(0), At(1), At(0.5)];
         byte[] alpha = Dark ? [0x48, 0x3C, 0x24] : [0x5C, 0x50, 0x34];
         for (int i = 0; i < Glows.Length; i++)
         {
@@ -143,7 +147,7 @@ public sealed class Backdrop : Grid
         {
             var (cx, cy, size, period) = Patches[i];
             double d = h * size;
-            var move = AddSoftShape(d, d, colors[i % colors.Length], alpha, w * cx - d / 2, h * cy - d / 2);
+            var move = AddSoftShape(d, d, _colors[i % _colors.Length], alpha, w * cx - d / 2, h * cy - d / 2);
             Drift(move, TranslateTransform.XProperty, w * 0.06, period, i * 0.29);
             Drift(move, TranslateTransform.YProperty, h * 0.05, period * 0.8, i * 0.47);
         }
@@ -153,7 +157,7 @@ public sealed class Backdrop : Grid
 
     void BuildAurora(double w, double h)
     {
-        Color[] colors = [_from, Blend(_from, _to), _to];
+        Color[] colors = [At(0), At(0.5), At(1)];
         byte[] alpha = Dark ? [0x50, 0x40, 0x48] : [0x60, 0x50, 0x58];
         (double Y, double Height, double Period)[] bands = [(0.10, 0.30, 67), (0.22, 0.26, 89), (0.04, 0.22, 113)];
         for (int i = 0; i < bands.Length; i++)
@@ -173,11 +177,14 @@ public sealed class Backdrop : Grid
     {
         byte a = (byte)(Dark ? 0x55 : 0x66);
         var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        brush.GradientStops.Add(new GradientStop(WithAlpha(_from, a), 0));
-        brush.GradientStops.Add(new GradientStop(WithAlpha(_to, a), 0.33));
-        brush.GradientStops.Add(new GradientStop(WithAlpha(Blend(_from, _to), (byte)(a / 3)), 0.55));
-        brush.GradientStops.Add(new GradientStop(WithAlpha(_from, a), 0.78));
-        brush.GradientStops.Add(new GradientStop(WithAlpha(_to, a), 1));
+        // Through every colour and back again, with a darker breath in the middle.
+        Color[] loop = _colors.Length == 1 ? [_from, _from] : [.. _colors, .. _colors.Reverse().Skip(1)];
+        for (int i = 0; i < loop.Length; i++)
+        {
+            double offset = (double)i / (loop.Length - 1);
+            bool middle = Math.Abs(offset - 0.5) < 0.12;
+            brush.GradientStops.Add(new GradientStop(WithAlpha(loop[i], middle ? (byte)(a / 2) : a), offset));
+        }
         // A sheet twice the screen, slid slowly back and forth so the colours wash across.
         var sheet = new Rectangle { Width = w * 2, Height = h * 2, Fill = Frozen(brush), CacheMode = new BitmapCache { RenderAtScale = 0.25 } };
         var move = new TranslateTransform();
@@ -200,7 +207,7 @@ public sealed class Backdrop : Grid
         for (int i = 0; i < count; i++)
         {
             double x = rnd.NextDouble() * w, y = rnd.NextDouble() * h, r = 0.6 + rnd.NextDouble() * 1.8;
-            var c = Lerp(_from, _to, rnd.NextDouble());
+            var c = At(rnd.NextDouble());
             byte a = (byte)((Dark ? 60 : 90) + rnd.NextDouble() * (Dark ? 140 : 120));
             var fill = Frozen(new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B)));
             for (int tile = 0; tile < 2; tile++)
@@ -220,7 +227,7 @@ public sealed class Backdrop : Grid
             Start(move, TranslateTransform.YProperty, rise);
         }
         // One faint glow so it isn't flat.
-        AddSoftShape(h * 1.2, h * 1.2, Blend(_from, _to), (byte)(Dark ? 0x28 : 0x30), w * 0.5 - h * 0.6, h * 0.1);
+        AddSoftShape(h * 1.2, h * 1.2, At(0.5), (byte)(Dark ? 0x28 : 0x30), w * 0.5 - h * 0.6, h * 0.1);
     }
 
     // ---------------- Helpers ----------------

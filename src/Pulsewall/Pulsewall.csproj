@@ -11,6 +11,8 @@
     <!-- Only for the tray icon (NotifyIcon). -->
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The exe, taskbar and window icon: the same four orange bars as the tray icon. -->
+    <ApplicationIcon>Assets\pulsewall.ico</ApplicationIcon>
     <!-- Fluent ThemeMode on the settings window is still marked experimental. -->
     <!-- WFO0003: WinForms DPI advice; this is a WPF app, DPI comes from app.manifest. -->
     <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
@@ -20,6 +22,10 @@
     <!-- Avoid WPF / WinForms name clashes (Application, Color, ...). -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\pulsewall.ico" />
   </ItemGroup>
 
   <ItemGroup>

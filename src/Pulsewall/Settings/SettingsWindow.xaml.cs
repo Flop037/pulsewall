@@ -75,10 +75,13 @@ public partial class SettingsWindow : Window
         MirrorBox.IsChecked = _s.Mirror;
         PeaksBox.IsChecked = _s.ShowPeaks;
         GlowBox.IsChecked = _s.Glow;
-        FromBox.Text = _s.BarColor;
-        ToBox.Text = _s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor;
-        SingleColourBox.IsChecked = _s.BarColor2.Length == 0;
-        SelectTarget(_editTo);
+        Choices(ColourTargetChoices, ["Visualizer", "Background"], _editBackdrop ? 1 : 0, i =>
+        {
+            _editBackdrop = i == 1;
+            _chip = 0;
+            BuildColourEditor();
+        });
+        BuildColourEditor();
         MotionSlider.Value = _s.BackdropMotion;
         ReactsBox.IsChecked = _s.BackdropReacts;
         ShowClockBox.IsChecked = _s.ShowClock;
@@ -90,6 +93,150 @@ public partial class SettingsWindow : Window
         BuildExtrasPage();
         _loading = false;
         Refresh();
+    }
+
+    // ---------------- Widget builder ----------------
+
+    static readonly (string Label, Func<WidgetBlock> Make)[] BlockPresets =
+    [
+        ("Text", () => new WidgetBlock { Text = "Your text", Size = 18 }),
+        ("Time", () => new WidgetBlock { Text = "{time}", Size = 56, Font = BlockFont.Light }),
+        ("Date", () => new WidgetBlock { Text = "{weekday}, {date}", Size = 16 }),
+        ("Greeting", () => new WidgetBlock { Text = "{greeting}", Size = 16, Color = "accent" }),
+        ("Song", () => new WidgetBlock { Text = "{song} · {artist}", Size = 16 }),
+        ("CPU & RAM", () => new WidgetBlock { Text = "CPU {cpu}   RAM {ram}", Size = 14, Font = BlockFont.Mono }),
+        ("Battery", () => new WidgetBlock { Text = "Battery {battery}", Size = 14 }),
+        ("Image", () => new WidgetBlock { Kind = BlockKind.Image, Size = 30 }),
+        ("Line", () => new WidgetBlock { Kind = BlockKind.Line }),
+        ("Space", () => new WidgetBlock { Kind = BlockKind.Space, Size = 12 }),
+    ];
+
+    /// <summary>Editor for a custom widget: its blocks top to bottom, plus card and alignment.</summary>
+    FrameworkElement BuildCustomEditor(WidgetItem item)
+    {
+        var root = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+
+        var options = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var card = new CheckBox { Content = "Card behind it", IsChecked = item.Card, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+        card.Click += (_, _) => Set(() => item.Card = card.IsChecked == true);
+        options.Children.Add(card);
+        var align = new WrapPanel();
+        Choices(align, ["Left", "Centre", "Right"], (int)item.Align, i => item.Align = (BlockAlign)i);
+        options.Children.Add(align);
+        root.Children.Add(options);
+
+        for (int i = 0; i < item.Blocks.Count; i++)
+            root.Children.Add(BlockRow(item, item.Blocks[i], i));
+
+        var add = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        add.Children.Add(new TextBlock { Text = "Add:", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 8) });
+        foreach (var (label, make) in BlockPresets)
+        {
+            var b = new Button { Content = label, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 6, 6) };
+            b.Click += (_, _) =>
+            {
+                if (item.Blocks.Count >= 20) return;
+                Set(() => item.Blocks.Add(make()));
+                BuildExtrasList();
+            };
+            add.Children.Add(b);
+        }
+        root.Children.Add(add);
+        root.Children.Add(new TextBlock
+        {
+            Text = "In text you can use: " + string.Join("  ", WidgetText.Tokens.Select(t => t.Token)),
+            Opacity = 0.55, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0),
+            ToolTip = string.Join("\n", WidgetText.Tokens.Select(t => $"{t.Token}  {t.Meaning}")),
+        });
+        return new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Child = root,
+        };
+    }
+
+    FrameworkElement BlockRow(WidgetItem item, WidgetBlock block, int index)
+    {
+        var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        Button Small(string text, string tip, Action act)
+        {
+            var b = new Button { Content = text, ToolTip = tip, Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 4, 0) };
+            b.Click += (_, _) => { Set(act); BuildExtrasList(); };
+            return b;
+        }
+        row.Children.Add(Small("↑", "Move up", () => { if (index > 0) (item.Blocks[index - 1], item.Blocks[index]) = (item.Blocks[index], item.Blocks[index - 1]); }));
+        row.Children.Add(Small("↓", "Move down", () => { if (index < item.Blocks.Count - 1) (item.Blocks[index + 1], item.Blocks[index]) = (item.Blocks[index], item.Blocks[index + 1]); }));
+        row.Children.Add(Small("✕", "Remove this block", () => item.Blocks.RemoveAt(index)));
+
+        switch (block.Kind)
+        {
+            case BlockKind.Text:
+            {
+                var text = new TextBox { Text = block.Text, Width = 220, MaxLength = 200, Margin = new Thickness(4, 0, 6, 0) };
+                text.TextChanged += (_, _) => Set(() => block.Text = text.Text);
+                row.Children.Add(text);
+                row.Children.Add(SizeBox(block, 8, 160));
+                var font = new ComboBox { ItemsSource = Enum.GetNames<BlockFont>(), SelectedIndex = (int)block.Font, Width = 90, Margin = new Thickness(0, 0, 6, 0) };
+                font.SelectionChanged += (_, _) => Set(() => block.Font = (BlockFont)Math.Max(0, font.SelectedIndex));
+                row.Children.Add(font);
+                row.Children.Add(ColourBox(block));
+                break;
+            }
+            case BlockKind.Image:
+            {
+                var pick = new Button
+                {
+                    Content = block.Path.Length > 0 ? System.IO.Path.GetFileName(block.Path) : "Choose image…",
+                    Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(4, 0, 6, 0), MaxWidth = 220,
+                };
+                pick.Click += (_, _) =>
+                {
+                    var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp" };
+                    if (dlg.ShowDialog(this) != true) return;
+                    Set(() => block.Path = dlg.FileName);
+                    BuildExtrasList();
+                };
+                row.Children.Add(pick);
+                row.Children.Add(new TextBlock { Text = "Size", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+                row.Children.Add(SizeBox(block, 8, 100));
+                break;
+            }
+            case BlockKind.Line:
+                row.Children.Add(new TextBlock { Text = "Line", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0) });
+                row.Children.Add(ColourBox(block));
+                break;
+            case BlockKind.Space:
+                row.Children.Add(new TextBlock { Text = "Space", Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0) });
+                row.Children.Add(SizeBox(block, 2, 80));
+                break;
+        }
+        return row;
+    }
+
+    FrameworkElement SizeBox(WidgetBlock block, double min, double max)
+    {
+        var slider = new Slider { Minimum = min, Maximum = max, Value = block.Size, Width = 110, Margin = new Thickness(0, 0, 6, 0), ToolTip = $"Size: {block.Size:0}", VerticalAlignment = VerticalAlignment.Center };
+        slider.ValueChanged += (_, e) => { slider.ToolTip = $"Size: {e.NewValue:0}"; Set(() => block.Size = Math.Round(e.NewValue)); };
+        return slider;
+    }
+
+    /// <summary>Text colour: the theme's, the visualizer's first colour, or any hex.</summary>
+    FrameworkElement ColourBox(WidgetBlock block)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        var mode = new ComboBox { ItemsSource = new[] { "Default", "Accent", "Custom" }, Width = 95, Margin = new Thickness(0, 0, 4, 0) };
+        var hex = new TextBox { Width = 80, MaxLength = 7, Text = block.Color.StartsWith('#') ? block.Color : "#FFFFFF" };
+        mode.SelectedIndex = block.Color switch { "" => 0, "accent" => 1, _ => 2 };
+        hex.IsEnabled = mode.SelectedIndex == 2;
+        mode.SelectionChanged += (_, _) =>
+        {
+            hex.IsEnabled = mode.SelectedIndex == 2;
+            Set(() => block.Color = mode.SelectedIndex switch { 0 => "", 1 => "accent", _ => Hex(hex.Text) ?? "#FFFFFF" });
+        };
+        hex.TextChanged += (_, _) => { if (mode.SelectedIndex == 2 && Hex(hex.Text) is { } c) Set(() => block.Color = c); };
+        panel.Children.Add(mode);
+        panel.Children.Add(hex);
+        return panel;
     }
 
     // ---------------- Extra widgets ----------------
@@ -104,6 +251,16 @@ public partial class SettingsWindow : Window
             {
                 var item = new WidgetItem { Kind = kind };
                 if (kind == WidgetKind.Countdown) { item.Text = "New Year"; item.Target = new DateTime(DateTime.Now.Year + 1, 1, 1); }
+                if (kind == WidgetKind.Custom)
+                {
+                    // A starting point to change: greeting, big time, date.
+                    item.Blocks =
+                    [
+                        new() { Text = "{greeting}", Size = 16, Color = "accent" },
+                        new() { Text = "{time}", Size = 56, Font = BlockFont.Light },
+                        new() { Text = "{weekday}, {date}", Size = 15 },
+                    ];
+                }
                 Set(() => _s.Extras.Add(item));
                 BuildExtrasList();
             };
@@ -158,6 +315,10 @@ public partial class SettingsWindow : Window
                 line.Children.Add(time);
                 row.Children.Add(line);
             }
+            else if (item.Kind == WidgetKind.Custom)
+            {
+                row.Children.Add(BuildCustomEditor(item));
+            }
             ExtrasList.Children.Add(row);
         }
     }
@@ -172,28 +333,47 @@ public partial class SettingsWindow : Window
         PeaksBox.Click += (_, _) => Set(() => _s.ShowPeaks = PeaksBox.IsChecked == true);
         GlowBox.Click += (_, _) => Set(() => _s.Glow = GlowBox.IsChecked == true);
 
-        FromBox.TextChanged += (_, _) => { if (Hex(FromBox.Text) is { } c) Set(() => _s.BarColor = c, rebuildPalettes: true); };
-        ToBox.TextChanged += (_, _) =>
+        HexBox.TextChanged += (_, _) =>
         {
-            if (Hex(ToBox.Text) is { } c && SingleColourBox.IsChecked != true) Set(() => _s.BarColor2 = c, rebuildPalettes: true);
+            if (_loading || Hex(HexBox.Text) is not { } c) return;
+            SetColour(c, movePicker: true);
         };
-        EditFromButton.Click += (_, _) => SelectTarget(editTo: false);
-        EditToButton.Click += (_, _) => SelectTarget(editTo: true);
-        Picker.ColorChanged += c =>
+        Picker.ColorChanged += c => SetColour($"#{c.R:X2}{c.G:X2}{c.B:X2}", movePicker: false);
+        AddColourButton.Click += (_, _) =>
         {
-            var hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-            if (_editTo) { SingleColourBox.IsChecked = false; ToBox.Text = hex; }
-            else FromBox.Text = hex;
+            var list = EditedColours;
+            if (list.Count >= Palette.MaxColors) return;
+            // A new colour starts halfway between the last one and the first, so it fits the set.
+            var parsed = Palettes.Parse(list);
+            var c = Palettes.Lerp(parsed[^1], parsed[0], 0.5);
+            Set(() => list.Add($"#{c.R:X2}{c.G:X2}{c.B:X2}"), rebuildPalettes: true);
+            _chip = list.Count - 1;
+            BuildColourEditor();
+        };
+        RemoveColourButton.Click += (_, _) =>
+        {
+            var list = EditedColours;
+            if (list.Count <= 1) return;
+            Set(() => list.RemoveAt(Math.Min(_chip, list.Count - 1)), rebuildPalettes: true);
+            _chip = Math.Max(0, _chip - 1);
+            BuildColourEditor();
+        };
+        MatchColoursButton.Click += (_, _) =>
+        {
+            Set(() =>
+            {
+                if (_editBackdrop) _s.BackdropColors = [.. _s.Colors];
+                else _s.Colors = [.. _s.BackdropColors];
+            }, rebuildPalettes: true);
+            _chip = 0;
+            BuildColourEditor();
         };
         SavePaletteButton.Click += (_, _) => Set(() =>
         {
             var name = string.IsNullOrWhiteSpace(PaletteNameBox.Text) ? "My palette" : PaletteNameBox.Text.Trim();
-            var to = _s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor;
             _s.CustomPalettes.RemoveAll(p => p.Name == name);
-            _s.CustomPalettes.Add(new Palette(name, _s.BarColor, to));
+            _s.CustomPalettes.Add(new Palette(name, [.. EditedColours]));
         }, rebuildPalettes: true);
-        SingleColourBox.Click += (_, _) => Set(() =>
-            _s.BarColor2 = SingleColourBox.IsChecked == true ? "" : Hex(ToBox.Text) ?? _s.BarColor, rebuildPalettes: true);
 
         MotionSlider.ValueChanged += (_, e) => Set(() => _s.BackdropMotion = Math.Round(e.NewValue, 2));
         ReactsBox.Click += (_, _) => Set(() => _s.BackdropReacts = ReactsBox.IsChecked == true);
@@ -225,16 +405,63 @@ public partial class SettingsWindow : Window
         });
     }
 
-    bool _editTo;
+    bool _editBackdrop;
+    int _chip;
 
-    /// <summary>Which colour the picker edits: the bass (first) or treble (second) colour.</summary>
-    void SelectTarget(bool editTo)
+    /// <summary>The colour list the Colours page is editing: the visualizer's or the background's.</summary>
+    List<string> EditedColours => _editBackdrop ? _s.BackdropColors : _s.Colors;
+
+    /// <summary>Changes the selected colour chip.</summary>
+    void SetColour(string hex, bool movePicker)
     {
-        _editTo = editTo;
-        EditFromButton.IsChecked = !editTo;
-        EditToButton.IsChecked = editTo;
-        var hex = editTo && _s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor;
-        Picker.Color = (Color)ColorConverter.ConvertFromString(hex);
+        var list = EditedColours;
+        int i = Math.Min(_chip, list.Count - 1);
+        if (string.Equals(list[i], hex, StringComparison.OrdinalIgnoreCase)) return;
+        Set(() => list[i] = hex, rebuildPalettes: true);
+        // Set() may have replaced the list (Clamp); update chips and boxes without rebuilding the picker mid-drag.
+        UpdateChips();
+        bool was = _loading;
+        _loading = true;
+        if (movePicker) Picker.Color = (Color)ColorConverter.ConvertFromString(hex);
+        else HexBox.Text = hex;
+        _loading = was;
+    }
+
+    void BuildColourEditor()
+    {
+        bool was = _loading;
+        _loading = true;
+        MatchColoursButton.Content = _editBackdrop ? "Use the visualizer's colours" : "Use the background's colours";
+        BuildPaletteChoices();
+        var list = EditedColours;
+        _chip = Math.Clamp(_chip, 0, list.Count - 1);
+        UpdateChips();
+        HexBox.Text = list[_chip];
+        Picker.Color = (Color)ColorConverter.ConvertFromString(list[_chip]);
+        AddColourButton.IsEnabled = list.Count < Palette.MaxColors;
+        RemoveColourButton.IsEnabled = list.Count > 1;
+        _loading = was;
+    }
+
+    void UpdateChips()
+    {
+        var list = EditedColours;
+        ColourChips.Children.Clear();
+        for (int i = 0; i < list.Count; i++)
+        {
+            int index = i;
+            var chip = new ToggleButton
+            {
+                IsChecked = i == _chip, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(4), ToolTip = list[i],
+                Content = new Border
+                {
+                    Width = 34, Height = 34, CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(list[i])),
+                },
+            };
+            chip.Click += (_, _) => { _chip = index; BuildColourEditor(); };
+            ColourChips.Children.Add(chip);
+        }
     }
 
     static string? Hex(string text)
@@ -271,16 +498,13 @@ public partial class SettingsWindow : Window
         MirrorBox.IsEnabled = bars;
         PeaksBox.IsEnabled = _s.Style == VisualizerStyle.Bars;
         SpacingSlider.IsEnabled = _s.Style is not (VisualizerStyle.Wave or VisualizerStyle.Mountains or VisualizerStyle.Orb);
-        ToBox.IsEnabled = SingleColourBox.IsChecked != true;
         bool animated = _s.Background == BackgroundMode.Animated;
         MotionSlider.IsEnabled = ReactsBox.IsEnabled = ThemeChoices.IsEnabled = BackdropChoices.IsEnabled = animated;
         ClockChoices.IsEnabled = Use24hBox.IsEnabled = _s.ShowClock;
-        FromSwatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_s.BarColor));
-        ToSwatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor));
 
         var look = VisualizerView.LookOf(_s);
         PreviewVisualizer.Apply(look);
-        PreviewBackdrop.Apply(look.From, look.To, _s.Theme, _s.BackdropMotion, _s.BackdropStyle);
+        PreviewBackdrop.Apply(Palettes.Parse(_s.BackdropColors), _s.Theme, _s.BackdropMotion, _s.BackdropStyle);
         PreviewBackdrop.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
         PreviewWallpaper.Visibility = animated ? Visibility.Collapsed : Visibility.Visible;
         PreviewVisualizer.Visibility = _s.Paused ? Visibility.Hidden : Visibility.Visible;
@@ -343,27 +567,20 @@ public partial class SettingsWindow : Window
     void BuildPaletteChoices()
     {
         PaletteChoices.Children.Clear();
+        var current = EditedColours;
         foreach (var p in AppSettings.Palettes.Concat(_s.CustomPalettes))
         {
             bool custom = !AppSettings.Palettes.Contains(p);
-            var from = (Color)ColorConverter.ConvertFromString(p.From);
-            var to = (Color)ColorConverter.ConvertFromString(p.To);
-            bool selected = string.Equals(_s.BarColor, p.From, StringComparison.OrdinalIgnoreCase)
-                            && string.Equals(_s.BarColor2, p.To, StringComparison.OrdinalIgnoreCase);
             var card = new ToggleButton
             {
-                IsChecked = selected,
+                IsChecked = p.SameColors(current),
                 Margin = new Thickness(0, 0, 10, 10),
                 Padding = new Thickness(8),
                 Content = new StackPanel
                 {
                     Children =
                     {
-                        new Border
-                        {
-                            Width = 120, Height = 40, CornerRadius = new CornerRadius(8),
-                            Background = new LinearGradientBrush(from, to, 0),
-                        },
+                        new Border { Width = 120, Height = 40, CornerRadius = new CornerRadius(8), Background = Palettes.Horizontal(Palettes.Parse(p.Colors), 0xFF) },
                         new TextBlock { Text = p.Name, Margin = new Thickness(2, 6, 0, 0), FontSize = 12 },
                     },
                 },
@@ -379,13 +596,13 @@ public partial class SettingsWindow : Window
             }
             card.Click += (_, _) =>
             {
-                _loading = true;
-                FromBox.Text = p.From;
-                ToBox.Text = p.To;
-                SingleColourBox.IsChecked = false;
-                _loading = false;
-                Set(() => { _s.BarColor = p.From; _s.BarColor2 = p.To; }, rebuildPalettes: true);
-                SelectTarget(_editTo);
+                Set(() =>
+                {
+                    if (_editBackdrop) _s.BackdropColors = [.. p.Colors];
+                    else _s.Colors = [.. p.Colors];
+                });
+                _chip = 0;
+                BuildColourEditor();
             };
             PaletteChoices.Children.Add(card);
         }
@@ -632,6 +849,7 @@ public partial class SettingsWindow : Window
                 WidgetKind.Calendar => (0.13, 0.2),
                 WidgetKind.System => (0.13, 0.15),
                 WidgetKind.Countdown => (0.14, 0.1),
+                WidgetKind.Custom => (0.15, 0.13),
                 _ => (0.12, 0.08),
             };
             double w = cw * fw, h = ch * fh;

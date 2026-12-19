@@ -4,7 +4,8 @@
         xmlns:render="clr-namespace:Pulsewall.Render"
         xmlns:local="clr-namespace:Pulsewall.Settings"
         Title="Pulsewall" Width="980" Height="720" MinWidth="820" MinHeight="560"
-        WindowStartupLocation="CenterScreen" ThemeMode="Dark">
+        WindowStartupLocation="CenterScreen" ThemeMode="Dark"
+        Icon="pack://application:,,,/Assets/pulsewall.ico">
     <Window.Resources>
         <Style x:Key="PageTitle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="24" />
@@ -98,41 +99,35 @@
                     <!-- COLOURS -->
                     <StackPanel x:Name="PageColours" Visibility="Collapsed">
                         <TextBlock Text="Colours" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="Bars fade from the first colour (bass) to the second (treble). The animated background uses the same palette."
+                        <TextBlock Text="The visualizer and the animated background each have their own colours. Bars and waves blend from the first colour (bass) to the last (treble)."
                                    Style="{StaticResource Hint}" />
+                        <StackPanel Orientation="Horizontal">
+                            <WrapPanel x:Name="ColourTargetChoices" />
+                            <Button x:Name="MatchColoursButton" Margin="12,0,0,8" Padding="12,6" VerticalAlignment="Top" />
+                        </StackPanel>
                         <TextBlock Text="PALETTES" Style="{StaticResource Group}" />
                         <WrapPanel x:Name="PaletteChoices" />
-                        <TextBlock Text="MAKE YOUR OWN" Style="{StaticResource Group}" />
+                        <TextBlock Text="YOUR COLOURS" Style="{StaticResource Group}" />
                         <StackPanel Orientation="Horizontal">
-                            <StackPanel Width="250">
-                                <TextBlock Text="Pick which colour to change, then choose it on the right." Opacity="0.6"
+                            <StackPanel Width="270">
+                                <TextBlock Text="Click a colour to change it with the picker. Up to five." Opacity="0.6"
                                            TextWrapping="Wrap" Margin="0,0,0,10" />
-                                <ToggleButton x:Name="EditFromButton" HorizontalContentAlignment="Left" Padding="8" Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Border x:Name="FromSwatch" Width="28" Height="28" CornerRadius="6" Margin="0,0,10,0" />
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Bass colour" />
-                                            <TextBox x:Name="FromBox" Width="100" MaxLength="7" Margin="0,4,0,0" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </ToggleButton>
-                                <ToggleButton x:Name="EditToButton" HorizontalContentAlignment="Left" Padding="8">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Border x:Name="ToSwatch" Width="28" Height="28" CornerRadius="6" Margin="0,0,10,0" />
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Treble colour" />
-                                            <TextBox x:Name="ToBox" Width="100" MaxLength="7" Margin="0,4,0,0" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </ToggleButton>
-                                <CheckBox x:Name="SingleColourBox" Content="Use one colour only" Margin="0,12,0,14" />
-                                <TextBlock Text="Save these colours as a palette" Opacity="0.85" Margin="0,0,0,6" />
+                                <WrapPanel x:Name="ColourChips" />
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <Button x:Name="AddColourButton" Content="+ Add colour" Padding="10,4" />
+                                    <Button x:Name="RemoveColourButton" Content="Remove" Padding="10,4" Margin="8,0,0,0" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <TextBlock Text="Hex" VerticalAlignment="Center" Opacity="0.7" Margin="0,0,8,0" />
+                                    <TextBox x:Name="HexBox" Width="100" MaxLength="7" />
+                                </StackPanel>
+                                <TextBlock Text="Save these colours as a palette" Opacity="0.85" Margin="0,18,0,6" />
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBox x:Name="PaletteNameBox" Width="140" MaxLength="20" Text="My palette" />
+                                    <TextBox x:Name="PaletteNameBox" Width="150" MaxLength="20" Text="My palette" />
                                     <Button x:Name="SavePaletteButton" Content="Save" Margin="8,0,0,0" />
                                 </StackPanel>
                             </StackPanel>
-                            <local:ColorPicker x:Name="Picker" Margin="28,0,0,0" />
+                            <local:ColorPicker x:Name="Picker" Margin="24,0,0,0" />
                         </StackPanel>
                     </StackPanel>
 

@@ -70,7 +70,7 @@ public partial class WallpaperWindow : Window
         bool animated = settings.Background == BackgroundMode.Animated;
         BackdropLayer.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
         BackgroundLayer.Visibility = animated ? Visibility.Collapsed : Visibility.Visible;
-        BackdropLayer.Apply(look.From, look.To, settings.Theme, settings.BackdropMotion, settings.BackdropStyle);
+        BackdropLayer.Apply(Palettes.Parse(settings.BackdropColors), settings.Theme, settings.BackdropMotion, settings.BackdropStyle);
         BackdropLayer.SetRunning(animated);
         if (!animated && !_wallpaperLoaded) LoadWallpaper();
 
@@ -105,15 +105,23 @@ public partial class WallpaperWindow : Window
             if (!_extras.TryGetValue(item.Id, out var widget))
             {
                 widget = new ExtraWidget();
+                widget.SetTrack(_track);
                 widget.SizeChanged += (_, _) => PlaceWidgets();
                 _extras[item.Id] = widget;
                 WidgetLayer.Children.Add(widget);
             }
-            widget.Apply(item, settings.Theme, accent);
+            widget.Apply(item, settings.Theme, accent, settings.Use24Hour);
         }
     }
 
-    public void SetTrack(TrackInfo? track) => _card.Show(track);
+    public void SetTrack(TrackInfo? track)
+    {
+        _track = track;
+        _card.Show(track);
+        foreach (var w in _extras.Values) w.SetTrack(track);
+    }
+
+    TrackInfo? _track;
 
     /// <summary>Stops the backdrop's drift while a full-screen app hides this monitor.</summary>
     public void SetBackdropRunning(bool running) =>

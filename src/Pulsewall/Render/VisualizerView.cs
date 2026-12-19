@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using Pulsewall.Core;
@@ -7,9 +7,9 @@ namespace Pulsewall.Render;
 
 /// <summary>
 /// Draws the current frame. Three styles, each with its own shapes:
-///  Bars – rounded, square, LED blocks, thin lines or dots, optionally mirrored around the middle;
-///  Ring – spokes, dots or a smooth "bloom" outline around a circle, bass at the top;
-///  Wave – a filled curve, a line, or a mirrored ribbon.
+///  Bars â€“ rounded, square, LED blocks, thin lines or dots, optionally mirrored around the middle;
+///  Ring â€“ spokes, dots or a smooth "bloom" outline around a circle, bass at the top;
+///  Wave â€“ a filled curve, a line, or a mirrored ribbon.
 /// Colours fade from the palette's first colour (bass) to its second (treble).
 /// The window sizes and places this element per style, so WPF only redraws that region each frame.
 /// </summary>
@@ -18,7 +18,7 @@ public sealed class VisualizerView : FrameworkElement
     float[] _levels = [];
     float[] _peaks = [];
     Look _look = new(VisualizerStyle.Bars, BarShape.Rounded, RingShape.Spokes, WaveShape.Filled,
-        Color.FromRgb(0xFF, 0x6B, 0x35), Color.FromRgb(0xFF, 0xC1, 0x5E), 0.32, false, true, false);
+        [Color.FromRgb(0xFF, 0x6B, 0x35), Color.FromRgb(0xFF, 0xC1, 0x5E)], 0.32, false, true, false);
 
     // Per-band brushes and pens, rebuilt only when the look or band count changes.
     Brush[] _fill = [], _solid = [];
@@ -37,7 +37,19 @@ public sealed class VisualizerView : FrameworkElement
     /// <summary>Everything that decides how a frame looks.</summary>
     public readonly record struct Look(
         VisualizerStyle Style, BarShape Bars, RingShape Ring, WaveShape Wave,
-        Color From, Color To, double Spacing, bool Mirror, bool Peaks, bool Glow);
+        Color[] Colors, double Spacing, bool Mirror, bool Peaks, bool Glow)
+    {
+        public Color From => Colors[0];
+        public Color To => Colors[^1];
+        /// <summary>The colour at position t (0..1) along all the colours.</summary>
+        public Color At(double t) => Palettes.Sample(Colors, t);
+
+        public bool Equals(Look o) =>
+            Style == o.Style && Bars == o.Bars && Ring == o.Ring && Wave == o.Wave && Colors.SequenceEqual(o.Colors)
+            && Spacing == o.Spacing && Mirror == o.Mirror && Peaks == o.Peaks && Glow == o.Glow;
+
+        public override int GetHashCode() => HashCode.Combine(Style, Bars, Ring, Wave, Colors.Length, Spacing, Mirror, Glow);
+    }
 
     public VisualizerView()
     {
@@ -58,12 +70,8 @@ public sealed class VisualizerView : FrameworkElement
     }
 
     /// <summary>Look built from saved settings.</summary>
-    public static Look LookOf(AppSettings s)
-    {
-        var from = (Color)ColorConverter.ConvertFromString(s.BarColor);
-        var to = s.BarColor2.Length > 0 ? (Color)ColorConverter.ConvertFromString(s.BarColor2) : from;
-        return new(s.Style, s.BarShape, s.RingShape, s.WaveShape, from, to, s.Spacing, s.Mirror, s.ShowPeaks, s.Glow);
-    }
+    public static Look LookOf(AppSettings s) =>
+        new(s.Style, s.BarShape, s.RingShape, s.WaveShape, Palettes.Parse(s.Colors), s.Spacing, s.Mirror, s.ShowPeaks, s.Glow);
 
     public void SetFrame(float[] levels, float[] peaks)
     {
@@ -93,8 +101,8 @@ public sealed class VisualizerView : FrameworkElement
         return f;
     }
 
-    /// <summary>Colour of band <paramref name="i"/> of <paramref name="n"/> (bass → treble).</summary>
-    Color BandColor(int i, int n) => Lerp(_look.From, _look.To, n <= 1 ? 0 : (double)i / (n - 1));
+    /// <summary>Colour of band <paramref name="i"/> of <paramref name="n"/> (bass â†’ treble).</summary>
+    Color BandColor(int i, int n) => _look.At(n <= 1 ? 0 : (double)i / (n - 1));
 
     void EnsureBrushes(int n)
     {
@@ -109,15 +117,12 @@ public sealed class VisualizerView : FrameworkElement
             _fill[i] = Frozen(new LinearGradientBrush(c, WithAlpha(c, 0x50), new Point(0, 0), new Point(0, 1)));
             _solid[i] = Frozen(new SolidColorBrush(WithAlpha(c, 0xEE)));
         }
-        _waveStroke = Frozen(new LinearGradientBrush(_look.From, _look.To, new Point(0, 0.5), new Point(1, 0.5)));
-        var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        fill.GradientStops.Add(new GradientStop(WithAlpha(_look.From, 0x90), 0));
-        fill.GradientStops.Add(new GradientStop(WithAlpha(_look.To, 0x70), 1));
-        _waveFill = Frozen(fill);
+        _waveStroke = Frozen(Palettes.Horizontal(_look.Colors, 0xFF));
+        _waveFill = Frozen(Palettes.Horizontal(_look.Colors, 0x80));
         _wavePen = Frozen(new Pen(_waveStroke, _look.Wave == WaveShape.Line ? 4 : 2.5) { LineJoin = PenLineJoin.Round });
         _basePen = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.From, 0x40)), 1.5));
 
-        var mixed = Lerp(_look.From, _look.To, 0.5);
+        var mixed = _look.At(0.5);
         Brush Layer(Color inner, Color outer, byte a) => Frozen(new RadialGradientBrush(new GradientStopCollection
         {
             new(WithAlpha(inner, a), 0.0), new(WithAlpha(outer, (byte)(a * 0.7)), 0.75), new(WithAlpha(outer, (byte)(a * 0.25)), 1.0),
@@ -132,7 +137,7 @@ public sealed class VisualizerView : FrameworkElement
         _ridgeFill =
         [
             Frozen(new LinearGradientBrush(WithAlpha(_look.To, 0x50), WithAlpha(_look.To, 0x05), 90)),
-            Frozen(new LinearGradientBrush(WithAlpha(Lerp(_look.From, _look.To, 0.5), 0x80), WithAlpha(_look.From, 0x10), 90)),
+            Frozen(new LinearGradientBrush(WithAlpha(_look.At(0.5), 0x80), WithAlpha(_look.From, 0x10), 90)),
             Frozen(new LinearGradientBrush(WithAlpha(_look.From, 0xE0), WithAlpha(_look.From, 0x30), 90)),
         ];
     }
@@ -262,7 +267,7 @@ public sealed class VisualizerView : FrameworkElement
         for (int k = 0; k < n; k++)
         {
             double len = Math.Max(_levels[k] * reach, 0.5);
-            double t = (k + 0.5) / n * Math.PI; // 0..π from the top down each side
+            double t = (k + 0.5) / n * Math.PI; // 0..Ï€ from the top down each side
             for (int sideSign = -1; sideSign <= 1; sideSign += 2)
             {
                 double angle = -Math.PI / 2 + sideSign * t;
@@ -509,7 +514,7 @@ public sealed class VisualizerView : FrameworkElement
         }
     }
 
-    /// <summary>Catmull-Rom spline through the points, as cubic Béziers (wrapping around when closed).</summary>
+    /// <summary>Catmull-Rom spline through the points, as cubic BÃ©ziers (wrapping around when closed).</summary>
     static void AddSmoothCurve(StreamGeometryContext g, Point[] p, bool closed)
     {
         int n = p.Length;

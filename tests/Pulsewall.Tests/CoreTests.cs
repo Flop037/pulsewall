@@ -498,3 +498,48 @@ public class SavedLayoutTests
         finally { File.Delete(path); }
     }
 }
+
+public class ColourAndBuilderTests
+{
+    [Fact]
+    public void OldPairOfColours_BecomesALists_AndBackgroundStartsTheSame()
+    {
+        var s = new AppSettings { BarColor = "#112233", BarColor2 = "#445566" };
+        s.Clamp();
+        Assert.Equal(["#112233", "#445566"], s.Colors);
+        Assert.Equal(s.Colors, s.BackdropColors);
+        Assert.NotSame(s.Colors, s.BackdropColors);
+    }
+
+    [Fact]
+    public void Colours_AreCappedAtFive_AndInvalidOnesDropped()
+    {
+        var s = new AppSettings { Colors = ["#111111", "nope", "#222222", "#333333", "#444444", "#555555", "#666666"] };
+        s.Clamp();
+        Assert.Equal(5, s.Colors.Count);
+        Assert.DoesNotContain("nope", s.Colors);
+    }
+
+    [Fact]
+    public void OldCustomPalette_FromTo_StillLoads()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """{ "CustomPalettes": [ { "Name": "Old", "From": "#AA0000", "To": "#0000AA" } ] }""");
+            var s = AppSettings.Load(path);
+            Assert.Equal(["#AA0000", "#0000AA"], s.CustomPalettes.Single().Colors);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Tokens_Expand()
+    {
+        var v = new WidgetText.Values(new DateTime(2026, 12, 19, 9, 5, 7), true, "Song", "Band", 0.42, 3.25, 16, null);
+        var c = System.Globalization.CultureInfo.InvariantCulture;
+        Assert.Equal("09:05 · Song - Band", WidgetText.Expand("{time} · {song} - {artist}", v, c));
+        Assert.Equal("CPU 42% no battery Good morning", WidgetText.Expand("CPU {cpu} {battery} {greeting}", v, c));
+        Assert.Equal("{unknown}", WidgetText.Expand("{unknown}", v, c));
+    }
+}

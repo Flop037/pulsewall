@@ -4,8 +4,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Pulsewall.Core;
+using Pulsewall.Media;
 
 namespace Pulsewall.Widgets;
 
@@ -39,29 +42,47 @@ public sealed class ExtraWidget : Border
         Loaded += (_, _) => { Refresh(); _timer.Start(); };
     }
 
-    public void Apply(WidgetItem item, AppTheme theme, Color accent)
+    bool _use24h = true;
+    TrackInfo? _track;
+
+    /// <summary>The playing song, for {song} and {artist} in custom widgets.</summary>
+    public void SetTrack(TrackInfo? track)
+    {
+        _track = track;
+        if (_item.Kind == WidgetKind.Custom) Refresh();
+    }
+
+    public void Apply(WidgetItem item, AppTheme theme, Color accent, bool use24h = true)
     {
         _item = item;
+        _use24h = use24h;
         _dark = theme == AppTheme.Dark;
         _accent = accent;
         _ink = _dark ? Colors.White : Color.FromRgb(0x1C, 0x1B, 0x22);
-        Background = Brush(_dark ? Color.FromArgb(0x8C, 0x0E, 0x0F, 0x12) : Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
+        bool card = item.Kind != WidgetKind.Custom || item.Card;
+        Background = card ? Brush(_dark ? Color.FromArgb(0x8C, 0x0E, 0x0F, 0x12) : Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)) : Brushes.Transparent;
+        // Without the card, a soft shadow keeps the text readable on any background.
+        _body.Effect = card ? null : new DropShadowEffect { BlurRadius = 16, ShadowDepth = 0, Opacity = _dark ? 0.6 : 0.7, Color = _dark ? Colors.Black : Colors.White };
         _timer.Interval = item.Kind switch
         {
             WidgetKind.Countdown => TimeSpan.FromSeconds(1),
+            WidgetKind.Custom => TimeSpan.FromSeconds(item.Blocks.Any(b => b.Text.Contains("{seconds}") || b.Text.Contains("{cpu}")) ? 1 : 15),
             WidgetKind.System => TimeSpan.FromSeconds(2),
             WidgetKind.Note => TimeSpan.FromHours(1),
             _ => TimeSpan.FromMinutes(1),
         };
-        if (item.Kind == WidgetKind.System) GetSystemTimes(out _idle, out _kernel, out _user);
+        if (item.Kind is WidgetKind.System or WidgetKind.Custom) GetSystemTimes(out _idle, out _kernel, out _user);
         Refresh();
     }
 
     void Refresh()
     {
         _body.Children.Clear();
+        _body.Width = double.NaN;
+        _body.MaxWidth = double.PositiveInfinity;
         switch (_item.Kind)
         {
+            case WidgetKind.Custom: BuildCustom(); break;
             case WidgetKind.Calendar: BuildCalendar(); break;
             case WidgetKind.System: BuildSystem(); break;
             case WidgetKind.Note: BuildNote(); break;
@@ -227,6 +248,118 @@ public sealed class ExtraWidget : Border
             _body.Children.Add(Label($"About {(int)left.TotalHours} h {left.Minutes:00} min left", 13, FontWeights.Normal, 0xAA));
         }
     }
+
+    // ---------------- Custom ----------------
+
+    void BuildCustom()
+    {
+        var align = _item.Align switch
+        {
+            BlockAlign.Center => HorizontalAlignment.Center,
+            BlockAlign.Right => HorizontalAlignment.Right,
+            _ => HorizontalAlignment.Left,
+        };
+        if (_item.Blocks.Count == 0)
+        {
+            _body.Children.Add(Label("Add blocks to this widget in Settings → Widgets.", 15, FontWeights.Normal, 0xCC));
+            return;
+        }
+        var values = CurrentValues();
+        foreach (var b in _item.Blocks)
+        {
+            FrameworkElement? e = b.Kind switch
+            {
+                BlockKind.Text => CustomText(b, values),
+                BlockKind.Image => CustomImage(b),
+                BlockKind.Line => new Border { Height = 1, Margin = new Thickness(0, 6, 0, 6), Background = Brush(WithAlpha(ColorOf(b), 0x55)), MinWidth = 120 },
+                BlockKind.Space => new Border { Height = b.Size },
+                _ => null,
+            };
+            if (e == null) continue;
+            if (b.Kind != BlockKind.Line) e.HorizontalAlignment = align;
+            _body.Children.Add(e);
+        }
+    }
+
+    WidgetText.Values CurrentValues()
+    {
+        double cpu = 0;
+        if (GetSystemTimes(out var idle, out var kernel, out var user))
+        {
+            cpu = WidgetText.CpuBusy(_idle, _kernel, _user, idle, kernel, user);
+            (_idle, _kernel, _user) = (idle, kernel, user);
+        }
+        var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+        GlobalMemoryStatusEx(ref mem);
+        var power = System.Windows.Forms.SystemInformation.PowerStatus;
+        double? battery = power.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) ? null : power.BatteryLifePercent;
+        return new(DateTime.Now, _use24h, _track?.Title ?? "", _track?.Artist ?? "", cpu,
+                   (mem.ullTotalPhys - mem.ullAvailPhys) / 1073741824.0, mem.ullTotalPhys / 1073741824.0, battery);
+    }
+
+    TextBlock CustomText(WidgetBlock b, WidgetText.Values values)
+    {
+        var t = new TextBlock
+        {
+            Text = WidgetText.Expand(b.Text, values),
+            FontSize = b.Size,
+            Foreground = Brush(ColorOf(b)),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 520,
+            TextAlignment = _item.Align switch { BlockAlign.Center => TextAlignment.Center, BlockAlign.Right => TextAlignment.Right, _ => TextAlignment.Left },
+        };
+        (t.FontFamily, t.FontWeight) = b.Font switch
+        {
+            BlockFont.Light => (new FontFamily("Segoe UI Variable Display Light, Segoe UI Light"), FontWeights.Light),
+            BlockFont.Bold => (new FontFamily("Segoe UI Variable Display, Segoe UI"), FontWeights.Bold),
+            BlockFont.Mono => (new FontFamily("Cascadia Mono, Consolas"), FontWeights.Normal),
+            BlockFont.Serif => (new FontFamily("Georgia, Cambria"), FontWeights.Normal),
+            _ => (new FontFamily("Segoe UI Variable Text, Segoe UI"), FontWeights.Normal),
+        };
+        return t;
+    }
+
+    readonly Dictionary<string, BitmapSource?> _images = [];
+
+    FrameworkElement? CustomImage(WidgetBlock b)
+    {
+        if (string.IsNullOrWhiteSpace(b.Path)) return null;
+        if (!_images.TryGetValue(b.Path, out var img))
+        {
+            try
+            {
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.UriSource = new Uri(b.Path);
+                bi.CacheOption = BitmapCacheOption.OnLoad; // don't keep the file locked
+                bi.DecodePixelHeight = 400;
+                bi.EndInit();
+                bi.Freeze();
+                img = bi;
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Custom widget image '{b.Path}' could not be read: {ex.Message}");
+                img = null;
+            }
+            _images[b.Path] = img;
+        }
+        if (img == null) return null;
+        double h = Math.Clamp(b.Size * 4, 32, 400);
+        var image = new Image { Source = img, Height = h, Stretch = Stretch.Uniform };
+        return new Border
+        {
+            CornerRadius = new CornerRadius(10), Child = image, Margin = new Thickness(0, 2, 0, 6),
+            Clip = null,
+        };
+    }
+
+    Color ColorOf(WidgetBlock b) => b.Color switch
+    {
+        "accent" => _accent,
+        { Length: 7 } hex => (Color)ColorConverter.ConvertFromString(hex),
+        _ => _ink,
+    };
 
     // ---------------- Helpers ----------------
 

@@ -45,7 +45,24 @@ public sealed class SavedLayout
     }
 }
 
-public enum WidgetKind { Calendar, System, Note, Countdown, Battery }
+public enum WidgetKind { Calendar, System, Note, Countdown, Battery, Custom }
+
+public enum BlockKind { Text, Image, Line, Space }
+public enum BlockFont { Clean, Light, Bold, Mono, Serif }
+public enum BlockAlign { Left, Center, Right }
+
+/// <summary>One line of a custom widget. Text can hold tokens like {time} or {song} (see WidgetText.Tokens).</summary>
+public sealed class WidgetBlock
+{
+    public BlockKind Kind { get; set; } = BlockKind.Text;
+    public string Text { get; set; } = "";
+    public double Size { get; set; } = 20;
+    public BlockFont Font { get; set; } = BlockFont.Clean;
+    /// <summary>"" = the theme's text colour, "accent" = the visualizer's first colour, or #RRGGBB.</summary>
+    public string Color { get; set; } = "";
+    /// <summary>Image file for Image blocks.</summary>
+    public string Path { get; set; } = "";
+}
 
 /// <summary>An extra widget the user added, placed like the clock.</summary>
 public sealed class WidgetItem
@@ -57,10 +74,16 @@ public sealed class WidgetItem
     public string Text { get; set; } = "";
     /// <summary>Countdown target (local time).</summary>
     public DateTime? Target { get; set; }
+    /// <summary>For Custom widgets: what it shows, top to bottom.</summary>
+    public List<WidgetBlock> Blocks { get; set; } = [];
+    public BlockAlign Align { get; set; } = BlockAlign.Left;
+    /// <summary>Draw the rounded card behind it (otherwise just text with a soft shadow).</summary>
+    public bool Card { get; set; } = true;
 
     public static string NameOf(WidgetKind k) => k switch
     {
         WidgetKind.System => "System (CPU & RAM)",
+        WidgetKind.Custom => "Custom (build your own)",
         _ => k.ToString(),
     };
 }
@@ -138,7 +161,35 @@ public sealed record WidgetPos(double X, double Y)
 }
 
 /// <summary>A named pair of colours; the visualizer fades from the first to the second across the spectrum.</summary>
-public sealed record Palette(string Name, string From, string To);
+/// <summary>A named set of 1–5 colours. Older files stored just From and To; those still load.</summary>
+public sealed class Palette
+{
+    public const int MaxColors = 5;
+
+    public Palette() { }
+    public Palette(string name, params string[] colors) { Name = name; Colors = [.. colors]; }
+
+    public string Name { get; set; } = "";
+    public List<string> Colors { get; set; } = [];
+
+    [JsonPropertyName("From"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyFrom { get; set; }
+    [JsonPropertyName("To"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyTo { get; set; }
+
+    /// <summary>Moves old From/To into Colors and drops anything that isn't a colour.</summary>
+    public Palette Normalised()
+    {
+        if ((Colors == null || Colors.Count == 0) && LegacyFrom != null)
+            Colors = LegacyTo != null && LegacyTo != LegacyFrom ? [LegacyFrom, LegacyTo] : [LegacyFrom];
+        LegacyFrom = LegacyTo = null;
+        Colors = AppSettings.CleanColors(Colors);
+        return this;
+    }
+
+    public bool SameColors(IReadOnlyList<string> other) =>
+        Colors.Count == other.Count && Colors.Zip(other).All(p => string.Equals(p.First, p.Second, StringComparison.OrdinalIgnoreCase));
+}
 
 public sealed class AppSettings
 {
@@ -159,6 +210,11 @@ public sealed class AppSettings
     public bool Glow { get; set; }
 
     // --- Colours ---
+    /// <summary>Visualizer colours, bass to treble (1–5).</summary>
+    public List<string> Colors { get; set; } = [];
+    /// <summary>Animated background colours (1–5), separate from the visualizer's.</summary>
+    public List<string> BackdropColors { get; set; } = [];
+    /// <summary>Kept in step with Colors so older versions can still read the file.</summary>
     public string BarColor { get; set; } = "#FF6B35";
     /// <summary>Second colour of the gradient; empty means one solid colour.</summary>
     public string BarColor2 { get; set; } = "#FFC15E";
@@ -235,7 +291,16 @@ public sealed class AppSettings
         new("Dusk", "#FF5F6D", "#7B2FF7"),
         new("Moss", "#B5E48C", "#34A0A4"),
         new("Ink", "#F2F2F2", "#8A8A8A"),
+        new("Sunset", "#7B2FF7", "#FF5F6D", "#FFC371"),
+        new("Neon", "#00F5D4", "#9B5DE5", "#F15BB5"),
+        new("Northern", "#3DDC97", "#00BBF9", "#9B5DE5"),
+        new("Fire", "#FFD60A", "#FF7B00", "#E5383B", "#6A040F"),
+        new("Spectrum", "#FF3B30", "#FF9F0A", "#3DDC97", "#00BBF9", "#9B5DE5"),
     ];
+
+    /// <summary>Keeps valid #RRGGBB colours, upper-cased, at most five.</summary>
+    public static List<string> CleanColors(IEnumerable<string>? colors) =>
+        (colors ?? []).Where(IsHexColor).Select(c => c.ToUpperInvariant()).Take(Palette.MaxColors).ToList();
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -253,9 +318,16 @@ public sealed class AppSettings
         HeightPercent = Math.Clamp(double.IsFinite(HeightPercent) ? HeightPercent : 26, 5, 90);
         Spacing = Math.Clamp(double.IsFinite(Spacing) ? Spacing : 0.32, 0.05, 0.8);
         BackdropMotion = Math.Clamp(double.IsFinite(BackdropMotion) ? BackdropMotion : 1, 0, 2);
-        if (!IsHexColor(BarColor)) BarColor = Palettes[0].From;
+        if (!IsHexColor(BarColor)) BarColor = Palettes[0].Colors[0];
         BarColor2 ??= "";
         if (BarColor2.Length > 0 && !IsHexColor(BarColor2)) BarColor2 = "";
+        // Files from before colour lists: build the list from the old pair.
+        Colors = CleanColors(Colors);
+        if (Colors.Count == 0) Colors = BarColor2.Length > 0 && BarColor2 != BarColor ? [BarColor, BarColor2] : [BarColor];
+        BackdropColors = CleanColors(BackdropColors);
+        if (BackdropColors.Count == 0) BackdropColors = [.. Colors];
+        BarColor = Colors[0];
+        BarColor2 = Colors.Count > 1 ? Colors[^1] : "";
         if (!Enum.IsDefined(NowPlayingCorner)) NowPlayingCorner = Corner.TopLeft;
         if (!Enum.IsDefined(ClockCorner)) ClockCorner = Corner.TopRight;
         if (!Enum.IsDefined(Style)) Style = VisualizerStyle.Bars;
@@ -270,7 +342,7 @@ public sealed class AppSettings
         ClockPos = (ClockPos ?? WidgetPos.FromCorner(ClockCorner)).Clamped();
         CardPos = (CardPos ?? WidgetPos.FromCorner(NowPlayingCorner)).Clamped();
         RingPos = (RingPos ?? new WidgetPos(0.5, 0.5)).Clamped();
-        CustomPalettes = (CustomPalettes ?? []).Where(p => p != null && IsHexColor(p.From) && IsHexColor(p.To)).ToList();
+        CustomPalettes = (CustomPalettes ?? []).Where(p => p != null).Select(p => p.Normalised()).Where(p => p.Colors.Count > 0).ToList();
         Layouts = (Layouts ?? []).Where(l => l != null && !string.IsNullOrWhiteSpace(l.Name)).ToList();
         foreach (var l in Layouts) l.Extras ??= [];
         Extras = (Extras ?? []).Where(e => e != null && Enum.IsDefined(e.Kind)).ToList();
@@ -279,6 +351,14 @@ public sealed class AppSettings
             var e = Extras[i];
             e.Id = string.IsNullOrWhiteSpace(e.Id) ? Guid.NewGuid().ToString("N")[..8] : e.Id;
             e.Text ??= "";
+            e.Blocks = (e.Blocks ?? []).Where(b => b != null).Take(20).ToList();
+            foreach (var b in e.Blocks)
+            {
+                b.Text ??= "";
+                b.Path ??= "";
+                b.Color = b.Color is "accent" || IsHexColor(b.Color ?? "") ? b.Color! : "";
+                b.Size = Math.Clamp(double.IsFinite(b.Size) ? b.Size : 20, 8, 160);
+            }
             // New widgets start in the middle-left, stacked so they don't land on top of each other.
             e.Pos = (e.Pos ?? new WidgetPos(0.03, Math.Min(0.3 + i * 0.12, 0.8))).Clamped();
         }
