@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 
 namespace Pulsewall.Core;
@@ -79,15 +79,21 @@ public static class Weather
     };
 
     /// <summary>WMO weather code → Segoe Fluent Icons glyph.</summary>
+    /// <summary>
+    /// Weather symbol from the "Segoe UI Symbol" font (Windows 10 and 11). The Segoe icon fonts
+    /// lack most weather glyphs, so they showed as empty boxes.
+    /// </summary>
     public static string Glyph(int code, bool isDay) => code switch
     {
-        0 or 1 => isDay ? "\uE706" : "\uE708",       // sun / moon
-        2 => isDay ? "\uE9BD" : "\uE9BE",            // partly cloudy day / night
-        3 => "\uE753",                                // cloud
-        45 or 48 => "\uE9CB",                         // fog
-        >= 51 and <= 67 or >= 80 and <= 82 => "\uE9C4", // rain
-        >= 71 and <= 77 or 85 or 86 => "\uE9C8",     // snow
-        >= 95 => "\uE9C6",                            // thunder
-        _ => "\uE753",
+        0 or 1 => isDay ? "\u2600" : "\U0001F319",      // sun / crescent moon
+        2 => isDay ? "\u26C5" : "\u2601",               // sun behind cloud / cloud
+        3 => "\u2601",                                    // cloud
+        45 or 48 => "\U0001F32B",                         // fog
+        >= 51 and <= 67 or >= 80 and <= 82 => "\U0001F327", // rain
+        >= 71 and <= 77 or 85 or 86 => "\U0001F328",     // snow
+        >= 95 => "\u26C8",                                // thunder
+        _ => "\u2601",
     };
+
+    public const string GlyphFont = "Segoe UI Symbol";
 }

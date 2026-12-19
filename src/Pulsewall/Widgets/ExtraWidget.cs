@@ -338,7 +338,7 @@ public sealed class ExtraWidget : Border
         }
         var icon = new TextBlock
         {
-            Text = Weather.Glyph(w.Code, w.IsDay), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            Text = Weather.Glyph(w.Code, w.IsDay), FontFamily = new FontFamily(Weather.GlyphFont),
             FontSize = 40, Foreground = Brush(_accent), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0),
         };
         var temp = Label($"{Math.Round(w.Temperature):0}°", 44, FontWeights.Light, 0xFF);
@@ -356,7 +356,7 @@ public sealed class ExtraWidget : Border
             col.Children.Add(Centre(Label(name, 12, FontWeights.SemiBold, 0x99)));
             col.Children.Add(Centre(new TextBlock
             {
-                Text = Weather.Glyph(d.Code, true), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                Text = Weather.Glyph(d.Code, true), FontFamily = new FontFamily(Weather.GlyphFont),
                 FontSize = 18, Foreground = Brush(WithAlpha(_ink, 0xDD)), Margin = new Thickness(0, 4, 0, 4),
             }));
             col.Children.Add(Centre(Label($"{Math.Round(d.Max):0}° {Math.Round(d.Min):0}°", 12, FontWeights.Normal, 0xCC)));

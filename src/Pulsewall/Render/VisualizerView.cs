@@ -30,6 +30,8 @@ public sealed class VisualizerView : FrameworkElement
     // Mountains: slower-falling copies of the levels for the ridges behind.
     float[] _mid = [], _far = [];
     static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+    /// <summary>Seconds for the animated styles. The demo renderer swaps it for video time.</summary>
+    public static Func<double> Now { get; set; } = () => Clock.Elapsed.TotalSeconds;
     Pen? _wavePen, _basePen;
     int _builtFor = -1;
     double _builtThickness = -1;
@@ -396,7 +398,7 @@ public sealed class VisualizerView : FrameworkElement
         const int points = 12;
         double size = Math.Min(ActualWidth, ActualHeight), max = size / 2;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
-        double t = Clock.Elapsed.TotalSeconds;
+        double t = Now();
         double dt = Math.Clamp(t - _orbLastT, 0, 0.1);
         _orbLastT = t;
 
@@ -469,7 +471,7 @@ public sealed class VisualizerView : FrameworkElement
         double size = Math.Min(ActualWidth, ActualHeight), max = size / 2 - 6;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
         double inner = max * 0.28, step = (max - inner) / rings;
-        double t = Clock.Elapsed.TotalSeconds;
+        double t = Now();
         for (int j = 0; j < rings; j++)
         {
             double level = Average((double)j / rings, (double)(j + 1) / rings);
