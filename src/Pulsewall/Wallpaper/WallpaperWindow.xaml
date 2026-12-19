@@ -2,26 +2,24 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:render="clr-namespace:Pulsewall.Render"
-        xmlns:widgets="clr-namespace:Pulsewall.Widgets"
         Title="Pulsewall wallpaper"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False"
         Focusable="False" IsHitTestVisible="False"
         Left="0" Top="0" Width="800" Height="600"
         Background="Black">
     <Grid x:Name="Root" ClipToBounds="True">
-        <!-- We paint the user's own wallpaper underneath, so everything sits on top of it. -->
-        <Canvas x:Name="BackgroundLayer">
+        <!-- Pulsewall's own animated background (default). -->
+        <render:Backdrop x:Name="BackdropLayer" />
+
+        <!-- Or: a copy of the user's Windows wallpaper, so everything sits on top of it. -->
+        <Canvas x:Name="BackgroundLayer" Visibility="Collapsed">
             <Image x:Name="BackgroundImage" />
         </Canvas>
 
         <Grid x:Name="Stage">
             <render:VisualizerView x:Name="VisualizerElement" />
-
-            <StackPanel x:Name="TopLeftSlot" HorizontalAlignment="Left" VerticalAlignment="Top" />
-            <StackPanel x:Name="TopRightSlot" HorizontalAlignment="Right" VerticalAlignment="Top" />
-            <StackPanel x:Name="BottomLeftSlot" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
-            <StackPanel x:Name="BottomRightSlot" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
-            <StackPanel x:Name="CenterSlot" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <!-- Clock and now-playing card, placed freely from the saved positions. -->
+            <Canvas x:Name="WidgetLayer" />
         </Grid>
     </Grid>
 </Window>

@@ -258,3 +258,116 @@ public class AppSettingsTests
         Assert.Equal(1, s.Sensitivity);
     }
 }
+
+public class V3SettingsTests
+{
+    public V3SettingsTests() =>
+        Log.PathName = Path.Combine(Path.GetTempPath(), "pulsewall-test-log.txt");
+
+    [Fact]
+    public void V2File_KeepsItsLook_AndGetsPositionsFromCorners()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pulsewall-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, """{ "BarColor": "#9B5DE5", "ClockCorner": "TopLeft", "NowPlayingCorner": "BottomRight" }""");
+            var s = AppSettings.Load(path);
+            Assert.Equal("", s.BarColor2);                       // stays one colour
+            Assert.Equal(BackgroundMode.Wallpaper, s.Background); // stays on the Windows wallpaper
+            Assert.Equal(WidgetPos.FromCorner(Corner.TopLeft), s.ClockPos);
+            Assert.Equal(WidgetPos.FromCorner(Corner.BottomRight), s.CardPos);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void FreshInstall_UsesAnimatedDarkBackdropAndGradient()
+    {
+        var s = AppSettings.Load(Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.json"));
+        Assert.Equal(BackgroundMode.Animated, s.Background);
+        Assert.Equal(AppTheme.Dark, s.Theme);
+        Assert.True(AppSettings.IsHexColor(s.BarColor2));
+    }
+
+    [Fact]
+    public void V3Fields_RoundTrip()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pulsewall-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            var s = new AppSettings
+            {
+                BarShape = BarShape.Blocks, RingShape = RingShape.Bloom, WaveShape = WaveShape.Mirrored,
+                Theme = AppTheme.Light, ClockPos = new WidgetPos(0.5, 0.2), Screens = ["primary", @"\\.\DISPLAY2"],
+                Mirror = true, Glow = true, BarColor2 = "#00BBF9",
+            };
+            s.Save(path);
+            var back = AppSettings.Load(path);
+            Assert.Equal(BarShape.Blocks, back.BarShape);
+            Assert.Equal(RingShape.Bloom, back.RingShape);
+            Assert.Equal(WaveShape.Mirrored, back.WaveShape);
+            Assert.Equal(AppTheme.Light, back.Theme);
+            Assert.Equal(new WidgetPos(0.5, 0.2), back.ClockPos);
+            Assert.Equal(["primary", @"\\.\DISPLAY2"], back.Screens);
+            Assert.True(back.Mirror && back.Glow);
+            Assert.Equal("#00BBF9", back.BarColor2);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Clamp_FixesBadPositionsAndSecondColour()
+    {
+        var s = new AppSettings { ClockPos = new WidgetPos(double.NaN, 7), BarColor2 = "blue", Spacing = 3 }.Clamp();
+        Assert.Equal(new WidgetPos(0.5, 1), s.ClockPos);
+        Assert.Equal("", s.BarColor2);
+        Assert.Equal(0.8, s.Spacing);
+    }
+
+    [Theory]
+    [InlineData(0.03, 0.05)]  // hugging top-left
+    [InlineData(0.97, 0.05)]  // hugging top-right
+    [InlineData(0.5, 0.5)]    // centred
+    [InlineData(0.9, 0.62)]
+    public void Placement_RoundTrips(double x, double y)
+    {
+        var pos = new WidgetPos(x, y);
+        var (left, top) = pos.Place(300, 150, 1920, 1040, 24);
+        var back = WidgetPos.FromPlacement(left, top, 300, 150, 1920, 1040);
+        var (l2, t2) = back.Place(300, 150, 1920, 1040, 24);
+        Assert.Equal(left, l2, 6);
+        Assert.Equal(top, t2, 6);
+    }
+
+    [Fact]
+    public void Place_KeepsWidgetOnScreen()
+    {
+        var (left, top) = new WidgetPos(1, 1).Place(300, 150, 1920, 1040, 24);
+        Assert.Equal(1920 - 300 - 24, left);
+        Assert.Equal(1040 - 150 - 24, top);
+    }
+
+    static readonly List<(string, bool)> TwoScreens = [(@"\\.\DISPLAY1", false), (@"\\.\DISPLAY2", true)];
+
+    [Fact]
+    public void ScreenChoice_EmptyFollowsOldMode()
+    {
+        Assert.Equal([1], ScreenChoice.Select(TwoScreens, [], MonitorMode.Primary));
+        Assert.Equal([0, 1], ScreenChoice.Select(TwoScreens, [], MonitorMode.All));
+    }
+
+    [Fact]
+    public void ScreenChoice_PrimaryIdSurvivesRenumbering()
+    {
+        List<(string, bool)> renumbered = [(@"\\.\DISPLAY7", true), (@"\\.\DISPLAY8", false)];
+        Assert.Equal([0], ScreenChoice.Select(renumbered, ["primary"], MonitorMode.All));
+    }
+
+    [Fact]
+    public void ScreenChoice_SecondScreenOnly_AndFallsBackWhenItIsGone()
+    {
+        Assert.Equal([0], ScreenChoice.Select(TwoScreens, [@"\\.\DISPLAY1"], MonitorMode.Primary));
+        List<(string, bool)> unplugged = [(@"\\.\DISPLAY2", true)];
+        Assert.Equal([0], ScreenChoice.Select(unplugged, [@"\\.\DISPLAY1"], MonitorMode.Primary));
+    }
+}

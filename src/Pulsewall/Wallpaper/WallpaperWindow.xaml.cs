@@ -12,19 +12,23 @@ using Drawing = System.Drawing;
 
 namespace Pulsewall.Wallpaper;
 
-/// <summary>One per covered monitor. Repaints that monitor's wallpaper and draws the visualizer and widgets on top.</summary>
+/// <summary>
+/// One per covered monitor. Draws Pulsewall's animated backdrop (or a copy of the Windows wallpaper),
+/// the visualizer, and the clock and now-playing card at their saved positions.
+/// </summary>
 public partial class WallpaperWindow : Window
 {
-    const double Edge = 56;
+    const double Edge = 24;
 
     // Negative margin cancels the clock's inner 24px padding (room for its shadow in the cached texture).
     readonly ClockWidget _clock = new() { Margin = new Thickness(-24, -24, -24, -6) };
-    readonly NowPlayingCard _card = new() { Margin = new Thickness(0, 0, 0, 18) };
+    readonly NowPlayingCard _card = new();
     AppSettings _settings = new();
     Drawing.Rectangle _bounds, _virtual, _workArea;
     MonitorWallpaper? _wallpaper;
     BitmapSource? _image;
     Size _imagePixels;
+    bool _wallpaperLoaded;
 
     public VisualizerView Visualizer => VisualizerElement;
     public Drawing.Rectangle MonitorBounds => _bounds;
@@ -38,79 +42,90 @@ public partial class WallpaperWindow : Window
         // The wallpaper never changes per frame: render it once into a cached texture.
         BackgroundLayer.CacheMode = new BitmapCache();
         RenderOptions.SetBitmapScalingMode(BackgroundImage, BitmapScalingMode.HighQuality);
+        WidgetLayer.Children.Add(_clock);
+        WidgetLayer.Children.Add(_card);
 
-        LoadWallpaper();
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         Closed += (_, _) => SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         SizeChanged += (_, _) => Relayout();
         DpiChanged += (_, _) => Relayout();
+        // Widget sizes change with the time and the track: keep them at their anchor.
+        _clock.SizeChanged += (_, _) => PlaceWidgets();
+        _card.SizeChanged += (_, _) => PlaceWidgets();
     }
 
     void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category == UserPreferenceCategory.Desktop)
+        if (e.Category == UserPreferenceCategory.Desktop && _settings.Background == BackgroundMode.Wallpaper)
             Dispatcher.InvokeAsync(LoadWallpaper);
     }
 
     public void ApplySettings(AppSettings settings)
     {
         _settings = settings;
-        Visualizer.Mode = settings.Style;
-        Visualizer.BarColor = (Color)ColorConverter.ConvertFromString(settings.BarColor);
+        var look = VisualizerView.LookOf(settings);
+        Visualizer.Apply(look);
         Visualizer.Visibility = settings.Paused ? Visibility.Hidden : Visibility.Visible;
 
-        _clock.Apply(settings.ClockStyle, settings.Use24Hour);
-        _card.Enabled = settings.ShowNowPlaying;
+        bool animated = settings.Background == BackgroundMode.Animated;
+        BackdropLayer.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
+        BackgroundLayer.Visibility = animated ? Visibility.Collapsed : Visibility.Visible;
+        BackdropLayer.Apply(look.From, look.To, settings.Theme, settings.BackdropMotion);
+        BackdropLayer.SetRunning(animated);
+        if (!animated && !_wallpaperLoaded) LoadWallpaper();
 
-        foreach (var slot in Slots()) slot.Children.Clear();
-        if (settings.ShowClock) SlotFor(settings.ClockCorner).Children.Add(_clock);
-        // The card is always in the tree so it can fade in and out.
-        SlotFor(settings.NowPlayingCorner).Children.Add(_card);
-        _clock.Align(AlignmentFor(settings.ClockCorner));
+        _clock.Apply(settings.ClockStyle, settings.Use24Hour);
+        _clock.SetTheme(settings.Theme);
+        _clock.Visibility = settings.ShowClock ? Visibility.Visible : Visibility.Collapsed;
+        _clock.Align(WidgetPos.AnchorOf(settings.ClockPos!.X) switch
+        {
+            0 => HorizontalAlignment.Left,
+            1 => HorizontalAlignment.Right,
+            _ => HorizontalAlignment.Center,
+        });
+        _card.SetTheme(settings.Theme);
+        _card.Enabled = settings.ShowNowPlaying;
         Relayout();
     }
 
     public void SetTrack(TrackInfo? track) => _card.Show(track);
 
-    IEnumerable<StackPanel> Slots() => [TopLeftSlot, TopRightSlot, BottomLeftSlot, BottomRightSlot, CenterSlot];
+    /// <summary>Stops the backdrop's drift while a full-screen app hides this monitor.</summary>
+    public void SetBackdropRunning(bool running) =>
+        BackdropLayer.SetRunning(running && _settings.Background == BackgroundMode.Animated);
 
-    StackPanel SlotFor(Corner c) => c switch
+    /// <summary>Bass level for the backdrop to breathe with.</summary>
+    public void Pulse(double bass)
     {
-        Corner.TopRight => TopRightSlot,
-        Corner.BottomLeft => BottomLeftSlot,
-        Corner.BottomRight => BottomRightSlot,
-        Corner.Center => CenterSlot,
-        _ => TopLeftSlot,
-    };
-
-    static HorizontalAlignment AlignmentFor(Corner c) => c switch
-    {
-        Corner.TopRight or Corner.BottomRight => HorizontalAlignment.Right,
-        Corner.Center => HorizontalAlignment.Center,
-        _ => HorizontalAlignment.Left,
-    };
+        if (_settings.BackdropReacts && _settings.Background == BackgroundMode.Animated) BackdropLayer.Pulse(bass);
+    }
 
     double Scale => VisualTreeHelper.GetDpi(this).DpiScaleY;
+
+    /// <summary>Usable height above the taskbar on this monitor, in WPF units.</summary>
+    double Reserved => Math.Max(0, _bounds.Bottom - _workArea.Bottom) / Scale;
 
     void Relayout()
     {
         double s = Scale;
         double w = ActualWidth > 0 ? ActualWidth : _bounds.Width / s;
         double h = ActualHeight > 0 ? ActualHeight : _bounds.Height / s;
-        // Keep everything above the taskbar on this monitor.
-        double reserved = Math.Max(0, _bounds.Bottom - _workArea.Bottom) / s;
+        double reserved = Reserved;
         double size = h * _settings.HeightPercent / 100.0;
-        double bottomClear;
 
         if (_settings.Style == VisualizerStyle.Ring)
         {
-            double d = Math.Clamp(size * 2, 160, Math.Min(w, h - reserved) * 0.9);
+            double usableH = h - reserved;
+            double d = Math.Clamp(size * 2, 160, Math.Min(w, usableH) * 0.9);
+            var pos = _settings.RingPos ?? new WidgetPos(0.5, 0.5);
+            // The ring is centred on its point, but never pushed off the screen.
+            double left = Math.Clamp(pos.X * w - d / 2, 0, Math.Max(0, w - d));
+            double top = Math.Clamp(pos.Y * usableH - d / 2, 0, Math.Max(0, usableH - d));
             Visualizer.Width = d;
             Visualizer.Height = d;
-            Visualizer.HorizontalAlignment = HorizontalAlignment.Center;
-            Visualizer.VerticalAlignment = VerticalAlignment.Center;
-            Visualizer.Margin = new Thickness(0, 0, 0, reserved);
-            bottomClear = reserved + Edge;
+            Visualizer.HorizontalAlignment = HorizontalAlignment.Left;
+            Visualizer.VerticalAlignment = VerticalAlignment.Top;
+            Visualizer.Margin = new Thickness(left, top, 0, 0);
         }
         else
         {
@@ -119,14 +134,28 @@ public partial class WallpaperWindow : Window
             Visualizer.HorizontalAlignment = HorizontalAlignment.Stretch;
             Visualizer.VerticalAlignment = VerticalAlignment.Bottom;
             Visualizer.Margin = new Thickness(0, 0, 0, reserved);
-            bottomClear = reserved + size + 24;
         }
 
-        TopLeftSlot.Margin = TopRightSlot.Margin = new Thickness(Edge);
-        BottomLeftSlot.Margin = BottomRightSlot.Margin = new Thickness(Edge, Edge, Edge, bottomClear);
-        CenterSlot.Margin = new Thickness(0, 0, 0, reserved);
+        PlaceWidgets();
+        if (_settings.Background == BackgroundMode.Wallpaper) LayoutBackground(w, h, s);
+    }
 
-        LayoutBackground(w, h, s);
+    void PlaceWidgets()
+    {
+        double w = ActualWidth > 0 ? ActualWidth : _bounds.Width / Scale;
+        double h = (ActualHeight > 0 ? ActualHeight : _bounds.Height / Scale) - Reserved;
+        Place(_clock, _settings.ClockPos);
+        Place(_card, _settings.CardPos);
+
+        void Place(FrameworkElement e, WidgetPos? pos)
+        {
+            if (pos == null) return;
+            e.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var size = e.DesiredSize; // includes the clock's negative margin
+            var (left, top) = pos.Place(size.Width, size.Height, w, h, Edge);
+            Canvas.SetLeft(e, left);
+            Canvas.SetTop(e, top);
+        }
     }
 
     void LoadWallpaper()
@@ -145,6 +174,7 @@ public partial class WallpaperWindow : Window
             }
         }
         Background = new SolidColorBrush(_wallpaper.Background);
+        _wallpaperLoaded = true;
         Relayout();
     }
 

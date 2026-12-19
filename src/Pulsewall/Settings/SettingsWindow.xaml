@@ -1,98 +1,169 @@
 <Window x:Class="Pulsewall.Settings.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Pulsewall settings" Width="460" SizeToContent="Height" MaxHeight="900"
-        ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
-        ThemeMode="Dark">
+        xmlns:render="clr-namespace:Pulsewall.Render"
+        Title="Pulsewall" Width="980" Height="720" MinWidth="820" MinHeight="560"
+        WindowStartupLocation="CenterScreen" ThemeMode="Dark">
     <Window.Resources>
-        <Style x:Key="Section" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13" />
+        <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="24" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Opacity" Value="0.6" />
-            <Setter Property="Margin" Value="0,22,0,10" />
+            <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
-        <Style x:Key="Label" TargetType="TextBlock">
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Opacity" Value="0.85" />
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Opacity" Value="0.6" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,18" />
+        </Style>
+        <Style x:Key="Group" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Opacity" Value="0.55" />
+            <Setter Property="Margin" Value="0,20,0,8" />
+        </Style>
+        <Style TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
+            <Setter Property="Margin" Value="0,2,0,10" />
         </Style>
     </Window.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="24,20,24,24">
-            <TextBlock Text="Pulsewall" FontSize="26" FontWeight="SemiBold" />
-            <TextBlock Text="Live music on your wallpaper." Opacity="0.7" Margin="0,2,0,0" />
 
-            <!-- Visualizer -->
-            <TextBlock Text="VISUALIZER" Style="{StaticResource Section}" />
-            <Grid Margin="0,0,0,12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="110" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="Style" Style="{StaticResource Label}" />
-                <ComboBox x:Name="StyleBox" Grid.Column="1" />
-            </Grid>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-            <TextBlock Text="Colour" Style="{StaticResource Label}" Margin="0,0,0,8" />
-            <WrapPanel x:Name="Swatches" Margin="0,0,0,4" />
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                <TextBlock Text="Custom hex" Style="{StaticResource Label}" Margin="0,0,10,0" />
-                <TextBox x:Name="HexBox" Width="120" MaxLength="7" />
-            </StackPanel>
+        <!-- Sidebar -->
+        <Border Background="#14FFFFFF">
+            <DockPanel Margin="14,20,14,16">
+                <StackPanel DockPanel.Dock="Top" Margin="8,0,0,18">
+                    <TextBlock Text="Pulsewall" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Text="Live music on your desktop" Opacity="0.55" FontSize="12" />
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" Margin="8,0" FontSize="11" Opacity="0.45" TextWrapping="Wrap"
+                           Text="Audio is analysed live in memory. Nothing is recorded or sent anywhere." />
+                <ListBox x:Name="Nav" BorderThickness="0" Background="Transparent" />
+            </DockPanel>
+        </Border>
 
-            <TextBlock x:Name="BarCountLabel" />
-            <Slider x:Name="BarCountSlider" Minimum="16" Maximum="128" TickFrequency="8"
-                    IsSnapToTickEnabled="True" Margin="0,4,0,12" />
-            <TextBlock x:Name="HeightLabel" />
-            <Slider x:Name="HeightSlider" Minimum="8" Maximum="45" Margin="0,4,0,12" />
-            <TextBlock x:Name="SensitivityLabel" />
-            <Slider x:Name="SensitivitySlider" Minimum="0.3" Maximum="4" Margin="0,4,0,0" />
+        <!-- Content -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-            <!-- Widgets -->
-            <TextBlock Text="WIDGETS" Style="{StaticResource Section}" />
-            <CheckBox x:Name="ShowClockBox" Content="Show clock" Margin="0,0,0,8" />
-            <Grid Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="110" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition />
-                    <RowDefinition Height="8" />
-                    <RowDefinition />
-                </Grid.RowDefinitions>
-                <TextBlock Text="Clock style" Style="{StaticResource Label}" />
-                <ComboBox x:Name="ClockStyleBox" Grid.Column="1" />
-                <TextBlock Text="Clock position" Grid.Row="2" Style="{StaticResource Label}" />
-                <ComboBox x:Name="ClockCornerBox" Grid.Row="2" Grid.Column="1" />
-            </Grid>
-            <CheckBox x:Name="Use24hBox" Content="24-hour time" Margin="0,0,0,16" />
+            <!-- Live preview with a demo signal, so every change shows at once. -->
+            <Border x:Name="PreviewFrame" Margin="28,22,28,6" Height="190" CornerRadius="14" ClipToBounds="True"
+                    BorderBrush="#26FFFFFF" BorderThickness="1">
+                <Grid x:Name="PreviewRoot">
+                    <Grid.Clip>
+                        <RectangleGeometry x:Name="PreviewClip" RadiusX="14" RadiusY="14" />
+                    </Grid.Clip>
+                    <render:Backdrop x:Name="PreviewBackdrop" />
+                    <Border x:Name="PreviewWallpaper" Background="#2A2F3A" Visibility="Collapsed">
+                        <TextBlock Text="your Windows wallpaper" Opacity="0.35" HorizontalAlignment="Center"
+                                   VerticalAlignment="Top" Margin="0,14,0,0" />
+                    </Border>
+                    <render:VisualizerView x:Name="PreviewVisualizer" />
+                    <TextBlock Text="PREVIEW" FontSize="10" FontWeight="SemiBold" Opacity="0.45" Margin="14,10" />
+                </Grid>
+            </Border>
 
-            <CheckBox x:Name="ShowNowPlayingBox" Content="Show now playing (title, artist, cover)" Margin="0,0,0,8" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="110" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="Card position" Style="{StaticResource Label}" />
-                <ComboBox x:Name="CornerBox" Grid.Column="1" />
-            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <Grid Margin="28,12,28,28">
 
-            <!-- Behaviour -->
-            <TextBlock Text="BEHAVIOUR" Style="{StaticResource Section}" />
-            <Grid Margin="0,0,0,12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="110" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="Monitors" Style="{StaticResource Label}" />
-                <ComboBox x:Name="MonitorsBox" Grid.Column="1" />
-            </Grid>
-            <CheckBox x:Name="AutostartBox" Content="Start with Windows" Margin="0,0,0,8" />
-            <CheckBox x:Name="AutoPauseBox" Content="Pause while a full-screen game or video is open" Margin="0,0,0,8" />
-            <CheckBox x:Name="PausedBox" Content="Pause visualizer" Margin="0,0,0,18" />
+                    <!-- VISUALIZER -->
+                    <StackPanel x:Name="PageVisualizer">
+                        <TextBlock Text="Visualizer" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="How the music is drawn." Style="{StaticResource Hint}" />
+                        <TextBlock Text="STYLE" Style="{StaticResource Group}" />
+                        <WrapPanel x:Name="StyleChoices" />
+                        <TextBlock Text="SHAPE" Style="{StaticResource Group}" />
+                        <WrapPanel x:Name="ShapeChoices" />
+                        <TextBlock Text="TUNING" Style="{StaticResource Group}" />
+                        <TextBlock x:Name="BarCountLabel" />
+                        <Slider x:Name="BarCountSlider" Minimum="16" Maximum="128" TickFrequency="8" IsSnapToTickEnabled="True" />
+                        <TextBlock x:Name="HeightLabel" />
+                        <Slider x:Name="HeightSlider" Minimum="8" Maximum="45" />
+                        <TextBlock x:Name="SpacingLabel" />
+                        <Slider x:Name="SpacingSlider" Minimum="0.05" Maximum="0.8" />
+                        <TextBlock x:Name="SensitivityLabel" />
+                        <Slider x:Name="SensitivitySlider" Minimum="0.3" Maximum="4" />
+                        <CheckBox x:Name="MirrorBox" Content="Mirror bars (bass in the middle)" Margin="0,6,0,6" />
+                        <CheckBox x:Name="PeaksBox" Content="Floating peak caps" Margin="0,0,0,6" />
+                        <CheckBox x:Name="GlowBox" Content="Soft glow (uses a little more GPU)" />
+                    </StackPanel>
 
-            <TextBlock TextWrapping="Wrap" Opacity="0.55" FontSize="12"
-                       Text="Audio is analysed live in memory. Nothing is recorded or sent anywhere." />
-        </StackPanel>
-    </ScrollViewer>
+                    <!-- COLOURS -->
+                    <StackPanel x:Name="PageColours" Visibility="Collapsed">
+                        <TextBlock Text="Colours" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Bars fade from the first colour (bass) to the second (treble). The animated background uses the same palette."
+                                   Style="{StaticResource Hint}" />
+                        <TextBlock Text="PALETTES" Style="{StaticResource Group}" />
+                        <WrapPanel x:Name="PaletteChoices" />
+                        <TextBlock Text="CUSTOM" Style="{StaticResource Group}" />
+                        <StackPanel Orientation="Horizontal">
+                            <Border x:Name="FromSwatch" Width="30" Height="30" CornerRadius="6" Margin="0,0,8,0" />
+                            <TextBox x:Name="FromBox" Width="110" MaxLength="7" />
+                            <TextBlock Text="→" FontSize="18" Opacity="0.6" Margin="14,0" VerticalAlignment="Center" />
+                            <Border x:Name="ToSwatch" Width="30" Height="30" CornerRadius="6" Margin="0,0,8,0" />
+                            <TextBox x:Name="ToBox" Width="110" MaxLength="7" />
+                        </StackPanel>
+                        <CheckBox x:Name="SingleColourBox" Content="Use one colour only" Margin="0,12,0,0" />
+                    </StackPanel>
+
+                    <!-- BACKGROUND -->
+                    <StackPanel x:Name="PageBackground" Visibility="Collapsed">
+                        <TextBlock Text="Background" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Pulsewall's own slow-moving backdrop, or your normal Windows wallpaper."
+                                   Style="{StaticResource Hint}" />
+                        <TextBlock Text="BACKGROUND" Style="{StaticResource Group}" />
+                        <WrapPanel x:Name="BackgroundChoices" />
+                        <TextBlock Text="MODE" Style="{StaticResource Group}" />
+                        <WrapPanel x:Name="ThemeChoices" />
+                        <TextBlock x:Name="MotionLabel" Margin="0,18,0,0" />
+                        <Slider x:Name="MotionSlider" Minimum="0" Maximum="2" />
+                        <CheckBox x:Name="ReactsBox" Content="Glow gently with the bass" />
+                    </StackPanel>
+
+                    <!-- WIDGETS -->
+                    <StackPanel x:Name="PageWidgets" Visibility="Collapsed">
+                        <TextBlock Text="Widgets" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Each one can also be switched on and off from the tray icon. Move them on the Layout page."
+                                   Style="{StaticResource Hint}" />
+                        <TextBlock Text="CLOCK" Style="{StaticResource Group}" />
+                        <CheckBox x:Name="ShowClockBox" Content="Show clock" Margin="0,0,0,10" />
+                        <WrapPanel x:Name="ClockChoices" />
+                        <CheckBox x:Name="Use24hBox" Content="24-hour time" Margin="0,10,0,0" />
+                        <TextBlock Text="NOW PLAYING" Style="{StaticResource Group}" />
+                        <CheckBox x:Name="ShowNowPlayingBox" Content="Show title, artist and cover of what's playing" />
+                    </StackPanel>
+
+                    <!-- LAYOUT -->
+                    <StackPanel x:Name="PageLayout" Visibility="Collapsed">
+                        <TextBlock Text="Layout &amp; screens" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Click the screens Pulsewall should use. Then drag the clock, the song card and the ring wherever you want them."
+                                   Style="{StaticResource Hint}" />
+                        <TextBlock Text="SCREENS" Style="{StaticResource Group}" />
+                        <Canvas x:Name="ScreenMap" Height="150" />
+                        <TextBlock Text="POSITIONS" Style="{StaticResource Group}" />
+                        <Border x:Name="LayoutFrame" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="8"
+                                HorizontalAlignment="Left" Background="#0DFFFFFF">
+                            <Canvas x:Name="LayoutCanvas" ClipToBounds="True" />
+                        </Border>
+                        <Button x:Name="ResetLayoutButton" Content="Reset positions" Margin="0,12,0,0" HorizontalAlignment="Left" />
+                    </StackPanel>
+
+                    <!-- GENERAL -->
+                    <StackPanel x:Name="PageGeneral" Visibility="Collapsed">
+                        <TextBlock Text="General" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Start-up and pausing." Style="{StaticResource Hint}" />
+                        <CheckBox x:Name="AutostartBox" Content="Start with Windows" Margin="0,0,0,10" />
+                        <CheckBox x:Name="AutoPauseBox" Content="Pause a screen while a full-screen game or video covers it" Margin="0,0,0,10" />
+                        <CheckBox x:Name="PausedBox" Content="Pause visualizer" />
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
 </Window>

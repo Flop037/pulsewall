@@ -24,6 +24,8 @@ public partial class App : Application
         Log.Write("Pulsewall starting");
         _controller = new AppController();
         _controller.Start();
+        // "Pulsewall.exe --settings" opens the settings window straight away.
+        if (e.Args.Contains("--settings", StringComparer.OrdinalIgnoreCase)) _controller.OpenSettings();
     }
 
     void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)

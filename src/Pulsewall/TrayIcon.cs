@@ -5,23 +5,39 @@ using WinForms = System.Windows.Forms;
 
 namespace Pulsewall;
 
-/// <summary>Tray icon: left-click opens settings, right-click for Pause / Quit.</summary>
+/// <summary>The one-click switches in the tray menu.</summary>
+public enum TrayToggle { Clock, NowPlaying, VisualizerPaused }
+
+/// <summary>
+/// Tray icon: left-click opens settings; right-click has one-click switches for the clock,
+/// the now-playing card and the visualizer, each on its own, plus Quit.
+/// </summary>
 public sealed class TrayIcon : IDisposable
 {
     readonly WinForms.NotifyIcon _icon;
-    readonly WinForms.ToolStripMenuItem _pause;
+    readonly Dictionary<TrayToggle, WinForms.ToolStripMenuItem> _toggles = [];
     readonly Icon _image;
+    bool _syncing;
 
-    public TrayIcon(Action openSettings, Action<bool> setPaused, Action quit, bool paused)
+    public TrayIcon(Action openSettings, Action<TrayToggle, bool> toggled, Action quit, Func<TrayToggle, bool> current)
     {
         _image = CreateIcon();
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("Settings…", null, (_, _) => openSettings());
-        _pause = new WinForms.ToolStripMenuItem("Pause visualizer") { CheckOnClick = true, Checked = paused };
-        _pause.CheckedChanged += (_, _) => setPaused(_pause.Checked);
-        menu.Items.Add(_pause);
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        Add(TrayToggle.Clock, "Show clock");
+        Add(TrayToggle.NowPlaying, "Show now playing");
+        Add(TrayToggle.VisualizerPaused, "Pause visualizer");
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("Quit Pulsewall", null, (_, _) => quit());
+
+        void Add(TrayToggle which, string text)
+        {
+            var item = new WinForms.ToolStripMenuItem(text) { CheckOnClick = true, Checked = current(which) };
+            item.CheckedChanged += (_, _) => { if (!_syncing) toggled(which, item.Checked); };
+            menu.Items.Add(item);
+            _toggles[which] = item;
+        }
 
         _icon = new WinForms.NotifyIcon
         {
@@ -36,9 +52,14 @@ public sealed class TrayIcon : IDisposable
         };
     }
 
-    public void SetPaused(bool paused)
+    /// <summary>Keeps the ticks in step when a switch changes in Settings.</summary>
+    public void Sync(TrayToggle which, bool on)
     {
-        if (_pause.Checked != paused) _pause.Checked = paused;
+        var item = _toggles[which];
+        if (item.Checked == on) return;
+        _syncing = true;
+        item.Checked = on;
+        _syncing = false;
     }
 
     /// <summary>Draws four little bars so we ship no binary assets.</summary>

@@ -23,7 +23,8 @@ public sealed class DesktopHost : IDisposable
     readonly DispatcherTimer _watchdog;
     readonly List<(WallpaperWindow Window, IntPtr Hwnd)> _windows = [];
     IntPtr _parent;
-    MonitorMode _mode;
+    IReadOnlyCollection<string> _chosen;
+    MonitorMode _legacy;
     bool _dirty = true, _disposed;
 
     public IReadOnlyList<WallpaperWindow> Windows => _windows.Select(w => w.Window).ToList();
@@ -31,25 +32,31 @@ public sealed class DesktopHost : IDisposable
     /// <summary>Raised after the set of windows was (re)built.</summary>
     public event Action? WindowsChanged;
 
-    public DesktopHost(WindowFactory factory, MonitorMode mode)
+    public DesktopHost(WindowFactory factory, IReadOnlyCollection<string> screens, MonitorMode legacy)
     {
         _factory = factory;
-        _mode = mode;
+        _chosen = screens.ToList();
+        _legacy = legacy;
         _watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _watchdog.Tick += (_, _) => EnsureAttached();
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
-    public MonitorMode Mode
+    /// <summary>Changes which screens are covered; rebuilds the windows only if the choice changed.</summary>
+    public void SetScreens(IReadOnlyCollection<string> screens, MonitorMode legacy)
     {
-        get => _mode;
-        set
-        {
-            if (_mode == value) return;
-            _mode = value;
-            _dirty = true;
-            EnsureAttached();
-        }
+        if (legacy == _legacy && screens.Count == _chosen.Count && screens.All(_chosen.Contains)) return;
+        _chosen = screens.ToList();
+        _legacy = legacy;
+        _dirty = true;
+        EnsureAttached();
+    }
+
+    static WinForms.Screen[] Selected(IReadOnlyCollection<string> chosen, MonitorMode legacy)
+    {
+        var all = WinForms.Screen.AllScreens;
+        var info = all.Select(s => (s.DeviceName, s.Primary)).ToList();
+        return ScreenChoice.Select(info, chosen, legacy).Select(i => all[i]).ToArray();
     }
 
     public void Start()
@@ -88,7 +95,7 @@ public sealed class DesktopHost : IDisposable
         }
 
         var virt = WinForms.SystemInformation.VirtualScreen;
-        var screens = _mode == MonitorMode.All ? WinForms.Screen.AllScreens : [WinForms.Screen.PrimaryScreen!];
+        var screens = Selected(_chosen, _legacy);
         foreach (var screen in screens)
         {
             var window = _factory(screen.Bounds, virt, screen.WorkingArea);

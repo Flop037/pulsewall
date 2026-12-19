@@ -3,44 +3,141 @@ using System.Text.Json.Serialization;
 
 namespace Pulsewall.Core;
 
-/// <summary>Where a widget sits on the screen.</summary>
+/// <summary>Where a widget sat on the screen in v2 settings files; now only read to migrate old files.</summary>
 public enum Corner { TopLeft, TopRight, BottomLeft, BottomRight, Center }
 
 public enum VisualizerStyle { Bars, Ring, Wave }
+
+public enum BarShape { Rounded, Square, Blocks, Lines, Dots }
+
+public enum RingShape { Spokes, Dots, Bloom }
+
+public enum WaveShape { Filled, Line, Mirrored }
 
 public enum ClockStyle { Stacked, Minimal, Mono }
 
 public enum MonitorMode { Primary, All }
 
+/// <summary>What fills the screen behind the visualizer.</summary>
+public enum BackgroundMode { Animated, Wallpaper }
+
+public enum AppTheme { Dark, Light }
+
+/// <summary>
+/// A widget's anchor point as a share of the screen (0..1 on each axis).
+/// Near an edge the widget hugs that edge; in the middle third it is centred on the point.
+/// </summary>
+public sealed record WidgetPos(double X, double Y)
+{
+    public WidgetPos Clamped() => new(Clamp01(X), Clamp01(Y));
+
+    static double Clamp01(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
+
+    public static WidgetPos FromCorner(Corner c) => c switch
+    {
+        Corner.TopRight => new(0.97, 0.05),
+        Corner.BottomLeft => new(0.03, 0.62),
+        Corner.BottomRight => new(0.97, 0.62),
+        Corner.Center => new(0.5, 0.45),
+        _ => new(0.03, 0.05),
+    };
+
+    /// <summary>0 = hug the start (left/top), 0.5 = centre on the point, 1 = hug the end.</summary>
+    public static double AnchorOf(double v) => v < 1 / 3.0 ? 0 : v > 2 / 3.0 ? 1 : 0.5;
+
+    /// <summary>
+    /// The position that puts a widget of size (w, h) with its top-left at (left, top), the inverse of
+    /// <see cref="Place"/>: used when the user drags a widget in the layout preview.
+    /// </summary>
+    public static WidgetPos FromPlacement(double left, double top, double w, double h, double areaW, double areaH)
+    {
+        static double Axis(double start, double size, double area)
+        {
+            if (area <= 0) return 0.5;
+            double centre = (start + size / 2) / area;
+            return centre < 1 / 3.0 ? start / area : centre > 2 / 3.0 ? (start + size) / area : centre;
+        }
+        return new WidgetPos(Axis(left, w, areaW), Axis(top, h, areaH)).Clamped();
+    }
+
+    /// <summary>Top-left corner for a widget of size (w, h) in an area, kept at least <paramref name="margin"/> inside it.</summary>
+    public (double Left, double Top) Place(double w, double h, double areaW, double areaH, double margin)
+    {
+        double left = X * areaW - AnchorOf(X) * w;
+        double top = Y * areaH - AnchorOf(Y) * h;
+        return (Math.Clamp(left, margin, Math.Max(margin, areaW - w - margin)),
+                Math.Clamp(top, margin, Math.Max(margin, areaH - h - margin)));
+    }
+}
+
+/// <summary>A named pair of colours; the visualizer fades from the first to the second across the spectrum.</summary>
+public sealed record Palette(string Name, string From, string To);
+
 public sealed class AppSettings
 {
+    // --- Visualizer ---
     public VisualizerStyle Style { get; set; } = VisualizerStyle.Bars;
+    public BarShape BarShape { get; set; } = BarShape.Rounded;
+    public RingShape RingShape { get; set; } = RingShape.Spokes;
+    public WaveShape WaveShape { get; set; } = WaveShape.Filled;
     public int BarCount { get; set; } = 64;
     public double Sensitivity { get; set; } = 1.0;
     /// <summary>Size of the visualizer as a share of the screen height, in percent.</summary>
     public double HeightPercent { get; set; } = 26;
-    public string BarColor { get; set; } = "#FF6B35";
-    public bool ShowNowPlaying { get; set; } = true;
-    public Corner NowPlayingCorner { get; set; } = Corner.TopLeft;
+    /// <summary>Gap between bars or spokes, as a share of each slot (0.05–0.8).</summary>
+    public double Spacing { get; set; } = 0.32;
+    /// <summary>Bars: bass in the middle, mirrored out to both sides.</summary>
+    public bool Mirror { get; set; }
+    public bool ShowPeaks { get; set; } = true;
+    public bool Glow { get; set; }
 
+    // --- Colours ---
+    public string BarColor { get; set; } = "#FF6B35";
+    /// <summary>Second colour of the gradient; empty means one solid colour.</summary>
+    public string BarColor2 { get; set; } = "#FFC15E";
+
+    // --- Background ---
+    public BackgroundMode Background { get; set; } = BackgroundMode.Animated;
+    public AppTheme Theme { get; set; } = AppTheme.Dark;
+    /// <summary>How fast the animated backdrop drifts: 0 = still, 1 = calm, 2 = lively.</summary>
+    public double BackdropMotion { get; set; } = 1;
+    /// <summary>The backdrop glows a little brighter with the bass.</summary>
+    public bool BackdropReacts { get; set; } = true;
+
+    // --- Widgets ---
+    public bool ShowNowPlaying { get; set; } = true;
     public bool ShowClock { get; set; } = true;
     public ClockStyle ClockStyle { get; set; } = ClockStyle.Stacked;
-    public Corner ClockCorner { get; set; } = Corner.TopRight;
     public bool Use24Hour { get; set; } = true;
+    public WidgetPos? ClockPos { get; set; }
+    public WidgetPos? CardPos { get; set; }
+    /// <summary>Centre of the Ring visualizer.</summary>
+    public WidgetPos? RingPos { get; set; }
 
+    // v2 fields, kept so old files migrate to the positions above.
+    public Corner NowPlayingCorner { get; set; } = Corner.TopLeft;
+    public Corner ClockCorner { get; set; } = Corner.TopRight;
+
+    // --- Screens & behaviour ---
     public MonitorMode Monitors { get; set; } = MonitorMode.Primary;
+    /// <summary>Chosen screens (see <see cref="ScreenChoice"/>); empty means use <see cref="Monitors"/>.</summary>
+    public List<string> Screens { get; set; } = [];
     public bool StartWithWindows { get; set; }
     /// <summary>Stop drawing while a full-screen game or video covers the desktop.</summary>
     public bool AutoPauseFullscreen { get; set; } = true;
     public bool Paused { get; set; }
 
-    public static readonly (string Name, string Hex)[] Presets =
+    public static readonly Palette[] Palettes =
     [
-        ("Ember", "#FF6B35"),
-        ("Tide", "#3DDC97"),
-        ("Ultraviolet", "#9B5DE5"),
-        ("Frost", "#DCEBFF"),
-        ("Signal", "#F9C80E"),
+        new("Ember", "#FF6B35", "#FFC15E"),
+        new("Tide", "#3DDC97", "#2E86DE"),
+        new("Ultraviolet", "#9B5DE5", "#F15BB5"),
+        new("Frost", "#DCEBFF", "#7FB7FF"),
+        new("Signal", "#F9C80E", "#F86624"),
+        new("Lagoon", "#00F5D4", "#00BBF9"),
+        new("Dusk", "#FF5F6D", "#7B2FF7"),
+        new("Moss", "#B5E48C", "#34A0A4"),
+        new("Ink", "#F2F2F2", "#8A8A8A"),
     ];
 
     static readonly JsonSerializerOptions Json = new()
@@ -57,12 +154,25 @@ public sealed class AppSettings
         BarCount = Math.Clamp(BarCount, 8, 160);
         Sensitivity = Math.Clamp(double.IsFinite(Sensitivity) ? Sensitivity : 1, 0.2, 5);
         HeightPercent = Math.Clamp(double.IsFinite(HeightPercent) ? HeightPercent : 26, 5, 90);
-        if (!IsHexColor(BarColor)) BarColor = Presets[0].Hex;
+        Spacing = Math.Clamp(double.IsFinite(Spacing) ? Spacing : 0.32, 0.05, 0.8);
+        BackdropMotion = Math.Clamp(double.IsFinite(BackdropMotion) ? BackdropMotion : 1, 0, 2);
+        if (!IsHexColor(BarColor)) BarColor = Palettes[0].From;
+        BarColor2 ??= "";
+        if (BarColor2.Length > 0 && !IsHexColor(BarColor2)) BarColor2 = "";
         if (!Enum.IsDefined(NowPlayingCorner)) NowPlayingCorner = Corner.TopLeft;
         if (!Enum.IsDefined(ClockCorner)) ClockCorner = Corner.TopRight;
         if (!Enum.IsDefined(Style)) Style = VisualizerStyle.Bars;
+        if (!Enum.IsDefined(BarShape)) BarShape = BarShape.Rounded;
+        if (!Enum.IsDefined(RingShape)) RingShape = RingShape.Spokes;
+        if (!Enum.IsDefined(WaveShape)) WaveShape = WaveShape.Filled;
         if (!Enum.IsDefined(ClockStyle)) ClockStyle = ClockStyle.Stacked;
         if (!Enum.IsDefined(Monitors)) Monitors = MonitorMode.Primary;
+        if (!Enum.IsDefined(Background)) Background = BackgroundMode.Animated;
+        if (!Enum.IsDefined(Theme)) Theme = AppTheme.Dark;
+        ClockPos = (ClockPos ?? WidgetPos.FromCorner(ClockCorner)).Clamped();
+        CardPos = (CardPos ?? WidgetPos.FromCorner(NowPlayingCorner)).Clamped();
+        RingPos = (RingPos ?? new WidgetPos(0.5, 0.5)).Clamped();
+        Screens = (Screens ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
         return this;
     }
 
@@ -74,13 +184,21 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(path))
-                return (JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new()).Clamp();
+            {
+                var text = File.ReadAllText(path);
+                var s = JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new();
+                // v2 files had one colour and the Windows wallpaper behind everything: keep their look.
+                using var doc = JsonDocument.Parse(text);
+                if (!doc.RootElement.TryGetProperty(nameof(BarColor2), out _)) s.BarColor2 = "";
+                if (!doc.RootElement.TryGetProperty(nameof(Background), out _)) s.Background = BackgroundMode.Wallpaper;
+                return s.Clamp();
+            }
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             Log.Write($"Settings unreadable, using defaults: {ex.Message}");
         }
-        return new AppSettings();
+        return new AppSettings().Clamp();
     }
 
     public void Save(string path)
@@ -89,5 +207,31 @@ public sealed class AppSettings
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
         File.Move(tmp, path, overwrite: true);
+    }
+}
+
+/// <summary>
+/// Which monitors Pulsewall draws on. Screens are identified by device name, except the main
+/// screen, which is stored as "primary" so the choice survives Windows renumbering displays.
+/// </summary>
+public static class ScreenChoice
+{
+    public const string Primary = "primary";
+
+    public static string IdOf(string deviceName, bool isPrimary) => isPrimary ? Primary : deviceName;
+
+    /// <summary>Indexes of the screens to cover; never empty while there is a screen.</summary>
+    public static List<int> Select(IReadOnlyList<(string DeviceName, bool IsPrimary)> screens, IReadOnlyCollection<string> chosen, MonitorMode legacy)
+    {
+        var all = Enumerable.Range(0, screens.Count);
+        List<int> picked = chosen.Count == 0
+            ? (legacy == MonitorMode.All ? all.ToList() : all.Where(i => screens[i].IsPrimary).ToList())
+            : all.Where(i => chosen.Contains(IdOf(screens[i].DeviceName, screens[i].IsPrimary))).ToList();
+        if (picked.Count == 0 && screens.Count > 0)
+        {
+            int primary = all.FirstOrDefault(i => screens[i].IsPrimary, 0);
+            picked.Add(primary);
+        }
+        return picked;
     }
 }

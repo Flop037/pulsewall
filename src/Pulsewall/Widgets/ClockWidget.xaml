@@ -9,8 +9,8 @@
     </UserControl.CacheMode>
     <StackPanel x:Name="Root" Margin="24">
         <StackPanel.Effect>
-            <!-- Soft shadow keeps white text readable on bright wallpapers. -->
-            <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.55" Color="Black" />
+            <!-- Soft shadow keeps the text readable on busy backgrounds. -->
+            <DropShadowEffect x:Name="Shadow" BlurRadius="18" ShadowDepth="0" Opacity="0.55" Color="Black" />
         </StackPanel.Effect>
         <StackPanel Orientation="Horizontal" x:Name="TimeRow">
             <TextBlock x:Name="TimeText" Foreground="White" />

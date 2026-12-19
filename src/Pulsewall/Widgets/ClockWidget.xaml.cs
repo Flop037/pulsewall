@@ -50,6 +50,25 @@ public partial class ClockWidget : UserControl
         if (IsLoaded) Tick();
     }
 
+    /// <summary>Light text with a dark shadow on the dark theme; dark text with a soft light halo on the bright one.</summary>
+    public void SetTheme(AppTheme theme)
+    {
+        bool dark = theme == AppTheme.Dark;
+        Color ink = dark ? Colors.White : Color.FromRgb(0x1C, 0x1B, 0x22);
+        TimeText.Foreground = Brush(ink, 0xFF);
+        SuffixText.Foreground = Brush(ink, 0xCC);
+        DateText.Foreground = Brush(ink, 0xD9);
+        Shadow.Color = dark ? Colors.Black : Colors.White;
+        Shadow.Opacity = dark ? 0.55 : 0.7;
+    }
+
+    static SolidColorBrush Brush(Color c, byte alpha)
+    {
+        var b = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
+        b.Freeze();
+        return b;
+    }
+
     /// <summary>Aligns text to the side of the screen the clock sits on.</summary>
     public void Align(HorizontalAlignment side)
     {

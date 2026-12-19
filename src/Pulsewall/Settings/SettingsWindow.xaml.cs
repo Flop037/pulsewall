@@ -1,17 +1,28 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Pulsewall.Core;
+using Pulsewall.Render;
+using WinForms = System.Windows.Forms;
 
 namespace Pulsewall.Settings;
 
-/// <summary>Edits the shared settings object live; the controller applies and saves.</summary>
+/// <summary>
+/// Edits the shared settings object live; the controller applies and saves.
+/// A preview at the top plays a made-up signal so every change can be seen without music.
+/// </summary>
 public partial class SettingsWindow : Window
 {
-    static readonly string[] Positions = ["Top left", "Top right", "Bottom left", "Bottom right", "Centre"];
+    static readonly string[] Pages = ["Visualizer", "Colours", "Background", "Widgets", "Layout & screens", "General"];
 
     readonly AppSettings _s;
     readonly Action _changed;
+    readonly DispatcherTimer _demo = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+    readonly DateTime _demoStart = DateTime.Now;
+    float[] _demoLevels = [], _demoPeaks = [];
     bool _loading = true;
 
     public SettingsWindow(AppSettings settings, Action changed)
@@ -20,82 +31,445 @@ public partial class SettingsWindow : Window
         _s = settings;
         _changed = changed;
 
-        foreach (var (name, hex) in AppSettings.Presets)
+        Nav.ItemsSource = Pages;
+        Nav.SelectionChanged += (_, _) => ShowPage(Nav.SelectedIndex);
+        Nav.SelectedIndex = 0;
+
+        PreviewRoot.SizeChanged += (_, _) =>
         {
-            var swatch = new Button
-            {
-                Width = 44, Height = 32, Margin = new Thickness(0, 0, 8, 8), ToolTip = name,
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)),
-            };
-            swatch.Click += (_, _) => HexBox.Text = hex;
-            Swatches.Children.Add(swatch);
-        }
+            PreviewClip.Rect = new Rect(0, 0, PreviewRoot.ActualWidth, PreviewRoot.ActualHeight);
+            LayoutPreview();
+        };
+        _demo.Tick += (_, _) => DemoFrame();
+        Loaded += (_, _) => _demo.Start();
+        Closed += (_, _) => _demo.Stop();
 
-        StyleBox.ItemsSource = new[] { "Bars", "Ring", "Wave" };
-        ClockStyleBox.ItemsSource = new[] { "Stacked (big time + date)", "Minimal (time only)", "Mono (with seconds)" };
-        ClockCornerBox.ItemsSource = Positions;
-        CornerBox.ItemsSource = Positions;
-        MonitorsBox.ItemsSource = new[] { "Main monitor only", "All monitors" };
+        WireControls();
+        Reload();
+    }
 
-        StyleBox.SelectedIndex = (int)_s.Style;
-        HexBox.Text = _s.BarColor;
+    // ---------------- Pages ----------------
+
+    void ShowPage(int index)
+    {
+        FrameworkElement[] pages = [PageVisualizer, PageColours, PageBackground, PageWidgets, PageLayout, PageGeneral];
+        for (int i = 0; i < pages.Length; i++) pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+        if (index == 4) BuildLayoutPage();
+    }
+
+    /// <summary>Reads every value from the settings (also used when a tray switch changes one).</summary>
+    public void Reload()
+    {
+        _loading = true;
+        BuildStyleChoices();
+        BuildPaletteChoices();
+        Choices(BackgroundChoices, ["Animated backdrop", "Windows wallpaper"], (int)_s.Background, i => _s.Background = (BackgroundMode)i);
+        Choices(ThemeChoices, ["Dark", "Bright"], (int)_s.Theme, i => _s.Theme = (AppTheme)i);
+        Choices(ClockChoices, ["Stacked", "Minimal", "Mono"], (int)_s.ClockStyle, i => _s.ClockStyle = (ClockStyle)i);
+
         BarCountSlider.Value = _s.BarCount;
         HeightSlider.Value = _s.HeightPercent;
+        SpacingSlider.Value = _s.Spacing;
         SensitivitySlider.Value = _s.Sensitivity;
+        MirrorBox.IsChecked = _s.Mirror;
+        PeaksBox.IsChecked = _s.ShowPeaks;
+        GlowBox.IsChecked = _s.Glow;
+        FromBox.Text = _s.BarColor;
+        ToBox.Text = _s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor;
+        SingleColourBox.IsChecked = _s.BarColor2.Length == 0;
+        MotionSlider.Value = _s.BackdropMotion;
+        ReactsBox.IsChecked = _s.BackdropReacts;
         ShowClockBox.IsChecked = _s.ShowClock;
-        ClockStyleBox.SelectedIndex = (int)_s.ClockStyle;
-        ClockCornerBox.SelectedIndex = (int)_s.ClockCorner;
         Use24hBox.IsChecked = _s.Use24Hour;
         ShowNowPlayingBox.IsChecked = _s.ShowNowPlaying;
-        CornerBox.SelectedIndex = (int)_s.NowPlayingCorner;
-        MonitorsBox.SelectedIndex = (int)_s.Monitors;
         AutostartBox.IsChecked = _s.StartWithWindows;
         AutoPauseBox.IsChecked = _s.AutoPauseFullscreen;
         PausedBox.IsChecked = _s.Paused;
-        UpdateLabels();
+        _loading = false;
+        Refresh();
+    }
 
-        StyleBox.SelectionChanged += (_, _) => Set(() => _s.Style = (VisualizerStyle)Math.Max(0, StyleBox.SelectedIndex));
-        HexBox.TextChanged += (_, _) =>
-        {
-            var t = HexBox.Text.Trim();
-            if (!t.StartsWith('#')) t = "#" + t;
-            if (AppSettings.IsHexColor(t)) Set(() => _s.BarColor = t.ToUpperInvariant());
-        };
+    void WireControls()
+    {
         BarCountSlider.ValueChanged += (_, e) => Set(() => _s.BarCount = (int)e.NewValue);
         HeightSlider.ValueChanged += (_, e) => Set(() => _s.HeightPercent = Math.Round(e.NewValue));
+        SpacingSlider.ValueChanged += (_, e) => Set(() => _s.Spacing = Math.Round(e.NewValue, 2));
         SensitivitySlider.ValueChanged += (_, e) => Set(() => _s.Sensitivity = Math.Round(e.NewValue, 2));
+        MirrorBox.Click += (_, _) => Set(() => _s.Mirror = MirrorBox.IsChecked == true);
+        PeaksBox.Click += (_, _) => Set(() => _s.ShowPeaks = PeaksBox.IsChecked == true);
+        GlowBox.Click += (_, _) => Set(() => _s.Glow = GlowBox.IsChecked == true);
+
+        FromBox.TextChanged += (_, _) => { if (Hex(FromBox.Text) is { } c) Set(() => _s.BarColor = c, rebuildPalettes: true); };
+        ToBox.TextChanged += (_, _) =>
+        {
+            if (Hex(ToBox.Text) is { } c && SingleColourBox.IsChecked != true) Set(() => _s.BarColor2 = c, rebuildPalettes: true);
+        };
+        SingleColourBox.Click += (_, _) => Set(() =>
+            _s.BarColor2 = SingleColourBox.IsChecked == true ? "" : Hex(ToBox.Text) ?? _s.BarColor, rebuildPalettes: true);
+
+        MotionSlider.ValueChanged += (_, e) => Set(() => _s.BackdropMotion = Math.Round(e.NewValue, 2));
+        ReactsBox.Click += (_, _) => Set(() => _s.BackdropReacts = ReactsBox.IsChecked == true);
+
         ShowClockBox.Click += (_, _) => Set(() => _s.ShowClock = ShowClockBox.IsChecked == true);
-        ClockStyleBox.SelectionChanged += (_, _) => Set(() => _s.ClockStyle = (ClockStyle)Math.Max(0, ClockStyleBox.SelectedIndex));
-        ClockCornerBox.SelectionChanged += (_, _) => Set(() => _s.ClockCorner = (Corner)Math.Max(0, ClockCornerBox.SelectedIndex));
         Use24hBox.Click += (_, _) => Set(() => _s.Use24Hour = Use24hBox.IsChecked == true);
         ShowNowPlayingBox.Click += (_, _) => Set(() => _s.ShowNowPlaying = ShowNowPlayingBox.IsChecked == true);
-        CornerBox.SelectionChanged += (_, _) => Set(() => _s.NowPlayingCorner = (Corner)Math.Max(0, CornerBox.SelectedIndex));
-        MonitorsBox.SelectionChanged += (_, _) => Set(() => _s.Monitors = (MonitorMode)Math.Max(0, MonitorsBox.SelectedIndex));
+
         AutostartBox.Click += (_, _) => Set(() => _s.StartWithWindows = AutostartBox.IsChecked == true);
         AutoPauseBox.Click += (_, _) => Set(() => _s.AutoPauseFullscreen = AutoPauseBox.IsChecked == true);
         PausedBox.Click += (_, _) => Set(() => _s.Paused = PausedBox.IsChecked == true);
-        _loading = false;
+
+        ResetLayoutButton.Click += (_, _) => Set(() =>
+        {
+            _s.ClockPos = WidgetPos.FromCorner(Corner.TopRight);
+            _s.CardPos = WidgetPos.FromCorner(Corner.TopLeft);
+            _s.RingPos = new WidgetPos(0.5, 0.5);
+        });
     }
 
-    /// <summary>Keeps the checkbox in step when pausing from the tray.</summary>
-    public void SyncPaused(bool paused) => PausedBox.IsChecked = paused;
+    static string? Hex(string text)
+    {
+        var t = text.Trim();
+        if (!t.StartsWith('#')) t = "#" + t;
+        return AppSettings.IsHexColor(t) ? t.ToUpperInvariant() : null;
+    }
 
-    void Set(Action change)
+    void Set(Action change, bool rebuildPalettes = false)
     {
         if (_loading) return;
         change();
-        UpdateLabels();
+        _s.Clamp();
+        if (rebuildPalettes)
+        {
+            _loading = true;
+            BuildPaletteChoices();
+            _loading = false;
+        }
+        Refresh();
         _changed();
     }
 
-    void UpdateLabels()
+    /// <summary>Labels, enabled states and the preview after any change.</summary>
+    void Refresh()
     {
-        bool ring = _s.Style == VisualizerStyle.Ring;
+        bool ring = _s.Style == VisualizerStyle.Ring, bars = _s.Style == VisualizerStyle.Bars;
         BarCountLabel.Text = ring ? $"Spokes per side: {_s.BarCount}" : $"Bands: {_s.BarCount}";
         HeightLabel.Text = ring ? $"Ring size: {_s.HeightPercent:0}%" : $"Height: {_s.HeightPercent:0}% of the screen";
+        SpacingLabel.Text = $"Spacing: {_s.Spacing * 100:0}%";
         SensitivityLabel.Text = $"Sensitivity: {_s.Sensitivity:0.0}×";
-        bool clock = _s.ShowClock;
-        ClockStyleBox.IsEnabled = ClockCornerBox.IsEnabled = Use24hBox.IsEnabled = clock;
-        CornerBox.IsEnabled = _s.ShowNowPlaying;
+        MotionLabel.Text = "Movement: " + (_s.BackdropMotion < 0.05 ? "still" : _s.BackdropMotion < 0.7 ? "very calm" : _s.BackdropMotion < 1.4 ? "calm" : "lively");
+        MirrorBox.IsEnabled = PeaksBox.IsEnabled = bars;
+        SpacingSlider.IsEnabled = _s.Style != VisualizerStyle.Wave;
+        ToBox.IsEnabled = SingleColourBox.IsChecked != true;
+        bool animated = _s.Background == BackgroundMode.Animated;
+        MotionSlider.IsEnabled = ReactsBox.IsEnabled = ThemeChoices.IsEnabled = animated;
+        ClockChoices.IsEnabled = Use24hBox.IsEnabled = _s.ShowClock;
+        FromSwatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_s.BarColor));
+        ToSwatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor));
+
+        var look = VisualizerView.LookOf(_s);
+        PreviewVisualizer.Apply(look);
+        PreviewBackdrop.Apply(look.From, look.To, _s.Theme, _s.BackdropMotion);
+        PreviewBackdrop.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
+        PreviewWallpaper.Visibility = animated ? Visibility.Collapsed : Visibility.Visible;
+        PreviewVisualizer.Visibility = _s.Paused ? Visibility.Hidden : Visibility.Visible;
+        LayoutPreview();
+        if (PageLayout.Visibility == Visibility.Visible && !_dragging) BuildLayoutPage();
+    }
+
+    // ---------------- Choice rows ----------------
+
+    /// <summary>A row of buttons where exactly one is selected.</summary>
+    void Choices(WrapPanel panel, string[] labels, int selected, Action<int> pick)
+    {
+        panel.Children.Clear();
+        for (int i = 0; i < labels.Length; i++)
+        {
+            int index = i;
+            var b = new ToggleButton { Content = labels[i], IsChecked = i == selected, MinWidth = 96, Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 8, 8) };
+            b.Click += (_, _) =>
+            {
+                foreach (ToggleButton other in panel.Children) other.IsChecked = other == b;
+                Set(() => pick(index));
+            };
+            panel.Children.Add(b);
+        }
+    }
+
+    void BuildStyleChoices()
+    {
+        Choices(StyleChoices, ["Bars", "Ring", "Wave"], (int)_s.Style, i =>
+        {
+            _s.Style = (VisualizerStyle)i;
+            Dispatcher.InvokeAsync(BuildShapeChoices);
+        });
+        BuildShapeChoices();
+    }
+
+    void BuildShapeChoices()
+    {
+        bool wasLoading = _loading;
+        _loading = true;
+        switch (_s.Style)
+        {
+            case VisualizerStyle.Ring:
+                Choices(ShapeChoices, ["Spokes", "Dots", "Bloom"], (int)_s.RingShape, i => _s.RingShape = (RingShape)i);
+                break;
+            case VisualizerStyle.Wave:
+                Choices(ShapeChoices, ["Filled", "Line", "Mirrored"], (int)_s.WaveShape, i => _s.WaveShape = (WaveShape)i);
+                break;
+            default:
+                Choices(ShapeChoices, ["Rounded", "Square", "Blocks", "Lines", "Dots"], (int)_s.BarShape, i => _s.BarShape = (BarShape)i);
+                break;
+        }
+        _loading = wasLoading;
+    }
+
+    void BuildPaletteChoices()
+    {
+        PaletteChoices.Children.Clear();
+        foreach (var p in AppSettings.Palettes)
+        {
+            var from = (Color)ColorConverter.ConvertFromString(p.From);
+            var to = (Color)ColorConverter.ConvertFromString(p.To);
+            bool selected = string.Equals(_s.BarColor, p.From, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(_s.BarColor2, p.To, StringComparison.OrdinalIgnoreCase);
+            var card = new ToggleButton
+            {
+                IsChecked = selected,
+                Margin = new Thickness(0, 0, 10, 10),
+                Padding = new Thickness(8),
+                Content = new StackPanel
+                {
+                    Children =
+                    {
+                        new Border
+                        {
+                            Width = 120, Height = 40, CornerRadius = new CornerRadius(8),
+                            Background = new LinearGradientBrush(from, to, 0),
+                        },
+                        new TextBlock { Text = p.Name, Margin = new Thickness(2, 6, 0, 0), FontSize = 12 },
+                    },
+                },
+            };
+            card.Click += (_, _) =>
+            {
+                _loading = true;
+                FromBox.Text = p.From;
+                ToBox.Text = p.To;
+                SingleColourBox.IsChecked = false;
+                _loading = false;
+                Set(() => { _s.BarColor = p.From; _s.BarColor2 = p.To; }, rebuildPalettes: true);
+            };
+            PaletteChoices.Children.Add(card);
+        }
+    }
+
+    // ---------------- Preview ----------------
+
+    void LayoutPreview()
+    {
+        double w = PreviewRoot.ActualWidth, h = PreviewRoot.ActualHeight;
+        if (w <= 0) return;
+        if (_s.Style == VisualizerStyle.Ring)
+        {
+            double d = h * 0.92;
+            PreviewVisualizer.Width = PreviewVisualizer.Height = d;
+            PreviewVisualizer.VerticalAlignment = VerticalAlignment.Center;
+        }
+        else
+        {
+            PreviewVisualizer.Width = double.NaN;
+            PreviewVisualizer.Height = h * 0.55;
+            PreviewVisualizer.VerticalAlignment = VerticalAlignment.Bottom;
+        }
+    }
+
+    /// <summary>A made-up but music-like signal: a falling spectrum, drifting bumps and a kick drum.</summary>
+    void DemoFrame()
+    {
+        int n = _s.BarCount;
+        if (_demoLevels.Length != n)
+        {
+            _demoLevels = new float[n];
+            _demoPeaks = new float[n];
+        }
+        double t = (DateTime.Now - _demoStart).TotalSeconds;
+        double kick = Math.Pow(Math.Max(0, Math.Sin(t * Math.PI * 2 * 1.9)), 10);
+        for (int i = 0; i < n; i++)
+        {
+            double f = n <= 1 ? 0 : (double)i / (n - 1);
+            double env = 0.7 * Math.Pow(1 - f, 0.6) + 0.12;
+            double wob = 0.5 + 0.5 * Math.Sin(t * 2.1 + f * 9) * Math.Sin(t * 0.7 + f * 3.3);
+            double v = env * (0.4 + 0.6 * wob) + kick * Math.Pow(1 - f, 3) * 0.45;
+            _demoLevels[i] = (float)Math.Clamp(v * Math.Min(_s.Sensitivity, 1.6), 0, 1);
+            _demoPeaks[i] = Math.Max(_demoLevels[i], _demoPeaks[i] - 0.012f);
+        }
+        PreviewVisualizer.SetFrame(_demoLevels, _demoPeaks);
+        if (_s.BackdropReacts) PreviewBackdrop.Pulse(kick);
+    }
+
+    // ---------------- Layout & screens ----------------
+
+    bool _dragging;
+
+    void BuildLayoutPage()
+    {
+        BuildScreenMap();
+        BuildLayoutCanvas();
+    }
+
+    static (WinForms.Screen[] All, List<int> Chosen) ScreensNow(AppSettings s)
+    {
+        var all = WinForms.Screen.AllScreens;
+        var chosen = ScreenChoice.Select(all.Select(x => (x.DeviceName, x.Primary)).ToList(), s.Screens, s.Monitors);
+        return (all, chosen);
+    }
+
+    void BuildScreenMap()
+    {
+        ScreenMap.Children.Clear();
+        var (all, chosen) = ScreensNow(_s);
+        if (all.Length == 0) return;
+        int left = all.Min(x => x.Bounds.Left), top = all.Min(x => x.Bounds.Top);
+        int right = all.Max(x => x.Bounds.Right), bottom = all.Max(x => x.Bounds.Bottom);
+        double k = Math.Min(560.0 / (right - left), 140.0 / (bottom - top));
+        ScreenMap.Width = (right - left) * k;
+
+        for (int i = 0; i < all.Length; i++)
+        {
+            var sc = all[i];
+            int index = i;
+            bool on = chosen.Contains(i);
+            var box = new ToggleButton
+            {
+                IsChecked = on,
+                Width = Math.Max(40, sc.Bounds.Width * k - 6),
+                Height = Math.Max(30, sc.Bounds.Height * k - 6),
+                Content = new TextBlock
+                {
+                    TextAlignment = TextAlignment.Center,
+                    Text = $"{i + 1}{(sc.Primary ? " · Main" : "")}\n{sc.Bounds.Width}×{sc.Bounds.Height}",
+                    FontSize = 11,
+                },
+                ToolTip = on ? "Pulsewall is on this screen. Click to remove it." : "Click to show Pulsewall here.",
+            };
+            Canvas.SetLeft(box, (sc.Bounds.Left - left) * k + 3);
+            Canvas.SetTop(box, (sc.Bounds.Top - top) * k + 3);
+            box.Click += (_, _) => Set(() =>
+            {
+                // Turn the implicit choice into an explicit list, then flip this screen.
+                var ids = chosen.Select(c => ScreenChoice.IdOf(all[c].DeviceName, all[c].Primary)).ToList();
+                var id = ScreenChoice.IdOf(sc.DeviceName, sc.Primary);
+                if (ids.Contains(id)) { if (ids.Count > 1) ids.Remove(id); }
+                else ids.Add(id);
+                _s.Screens = ids;
+            });
+            ScreenMap.Children.Add(box);
+        }
+    }
+
+    /// <summary>A small copy of the first chosen screen with the widgets as draggable blocks.</summary>
+    void BuildLayoutCanvas()
+    {
+        LayoutCanvas.Children.Clear();
+        var (all, chosen) = ScreensNow(_s);
+        if (all.Length == 0 || chosen.Count == 0) return;
+        var screen = all[chosen.OrderByDescending(i => all[i].Primary).First()];
+        double sw = screen.Bounds.Width, sh = screen.Bounds.Height;
+        double k = 560 / sw;
+        double cw = sw * k, ch = sh * k;
+        double taskbar = Math.Max(0, screen.Bounds.Bottom - screen.WorkingArea.Bottom) * k;
+        double usableH = ch - taskbar;
+        LayoutCanvas.Width = cw;
+        LayoutCanvas.Height = ch;
+        double edge = 24 * k * (sw / 1920.0);
+
+        var look = VisualizerView.LookOf(_s);
+        var tint = new SolidColorBrush(Color.FromArgb(0x55, look.From.R, look.From.G, look.From.B));
+
+        // Taskbar strip and, for Bars/Wave, where the visualizer sits (fixed at the bottom).
+        AddRect(0, ch - taskbar, cw, taskbar, new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)), "taskbar");
+        if (_s.Style != VisualizerStyle.Ring)
+        {
+            double vh = ch * _s.HeightPercent / 100;
+            AddRect(0, usableH - vh, cw, vh, tint, _s.Style == VisualizerStyle.Wave ? "wave" : "bars");
+        }
+        else
+        {
+            double d = Math.Clamp(ch * _s.HeightPercent / 100 * 2, 160 * k, Math.Min(cw, usableH) * 0.9);
+            var p = _s.RingPos!;
+            double l = Math.Clamp(p.X * cw - d / 2, 0, cw - d), t = Math.Clamp(p.Y * usableH - d / 2, 0, usableH - d);
+            AddChip("Ring", l, t, d, d, tint, round: true, (nl, nt) =>
+                _s.RingPos = new WidgetPos((nl + d / 2) / cw, (nt + d / 2) / usableH).Clamped());
+        }
+
+        if (_s.ShowNowPlaying)
+        {
+            double w = cw * 0.22, h = ch * 0.105;
+            var (l, t) = _s.CardPos!.Place(w, h, cw, usableH, edge);
+            AddChip("Now playing", l, t, w, h, new SolidColorBrush(Color.FromArgb(0x66, 0x30, 0x30, 0x38)), round: false,
+                (nl, nt) => _s.CardPos = WidgetPos.FromPlacement(nl, nt, w, h, cw, usableH));
+        }
+        if (_s.ShowClock)
+        {
+            (double fw, double fh) = _s.ClockStyle switch
+            {
+                ClockStyle.Minimal => (0.13, 0.09),
+                ClockStyle.Mono => (0.17, 0.09),
+                _ => (0.2, 0.17),
+            };
+            double w = cw * fw, h = ch * fh;
+            var (l, t) = _s.ClockPos!.Place(w, h, cw, usableH, edge);
+            AddChip("Clock", l, t, w, h, new SolidColorBrush(Color.FromArgb(0x66, 0x50, 0x50, 0x5A)), round: false,
+                (nl, nt) => _s.ClockPos = WidgetPos.FromPlacement(nl, nt, w, h, cw, usableH));
+        }
+
+        void AddRect(double l, double t, double w, double h, Brush fill, string label)
+        {
+            var r = new Border { Width = w, Height = Math.Max(0, h), Background = fill, IsHitTestVisible = false };
+            if (h >= 14) r.Child = new TextBlock { Text = label, FontSize = 10, Opacity = 0.6, Margin = new Thickness(6, 2, 0, 0) };
+            Canvas.SetLeft(r, l);
+            Canvas.SetTop(r, t);
+            LayoutCanvas.Children.Add(r);
+        }
+
+        void AddChip(string label, double l, double t, double w, double h, Brush fill, bool round, Action<double, double> moved)
+        {
+            var chip = new Border
+            {
+                Width = w, Height = h, Background = fill, Cursor = Cursors.SizeAll,
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, 255, 255, 255)), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(round ? w / 2 : 6),
+                Child = new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                ToolTip = "Drag to move",
+            };
+            Canvas.SetLeft(chip, l);
+            Canvas.SetTop(chip, t);
+            Point grab = default;
+            chip.MouseLeftButtonDown += (_, e) =>
+            {
+                grab = e.GetPosition(chip);
+                _dragging = true;
+                chip.CaptureMouse();
+                e.Handled = true;
+            };
+            chip.MouseMove += (_, e) =>
+            {
+                if (!chip.IsMouseCaptured) return;
+                var p = e.GetPosition(LayoutCanvas);
+                double nl = Math.Clamp(p.X - grab.X, 0, Math.Max(0, cw - w));
+                double nt = Math.Clamp(p.Y - grab.Y, 0, Math.Max(0, usableH - h));
+                Canvas.SetLeft(chip, nl);
+                Canvas.SetTop(chip, nt);
+                Set(() => moved(nl, nt));
+            };
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                chip.ReleaseMouseCapture();
+                _dragging = false;
+                BuildLayoutCanvas(); // snap to where the widget really ends up
+            };
+            LayoutCanvas.Children.Add(chip);
+        }
     }
 }

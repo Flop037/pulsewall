@@ -62,7 +62,7 @@ public sealed class AppController : IDisposable
             w.ApplySettings(_settings);
             w.SetTrack(_track);
             return w;
-        }, _settings.Monitors);
+        }, _settings.Screens, _settings.Monitors);
         _host.Start();
 
         _audio = new AudioService(_analyzer);
@@ -79,7 +79,7 @@ public sealed class AppController : IDisposable
         _fullscreen.Changed += ApplyPauseState;
         if (_settings.AutoPauseFullscreen) _fullscreen.Start();
 
-        _tray = new TrayIcon(OpenSettings, SetPaused, () => Application.Current.Shutdown(), _settings.Paused);
+        _tray = new TrayIcon(OpenSettings, OnTrayToggle, () => Application.Current.Shutdown(), Current);
 
         // Rendering only runs while there is sound (or bars are still falling), so idle CPU is ~0.
         _wakeTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
@@ -127,17 +127,31 @@ public sealed class AppController : IDisposable
         if (_raw.Length != _settings.BarCount) _raw = new float[_settings.BarCount];
         _analyzer.Compute(_raw, _settings.Sensitivity);
         _smoother.Update(_raw, dt);
+        double bass = Bass(_smoother.Levels);
         ForEachWindow(w =>
         {
-            if (!IsHidden(w)) w.Visualizer.SetFrame(_smoother.Levels, _smoother.Peaks);
+            if (IsHidden(w)) return;
+            w.Visualizer.SetFrame(_smoother.Levels, _smoother.Peaks);
+            w.Pulse(bass);
         });
 
         if (_smoother.IsAtRest && !_analyzer.HasRecentAudio) StopRendering();
     }
 
+    /// <summary>Average of the lowest eighth of the bands.</summary>
+    static double Bass(float[] levels)
+    {
+        int n = Math.Max(1, levels.Length / 8);
+        double sum = 0;
+        for (int i = 0; i < n && i < levels.Length; i++) sum += levels[i];
+        return sum / n;
+    }
+
     /// <summary>Starts or stops capture and drawing to match user pause + full-screen state.</summary>
     void ApplyPauseState()
     {
+        // The backdrop keeps drifting while only the visualizer is paused, but not behind a full-screen app.
+        ForEachWindow(w => w.SetBackdropRunning(!IsHidden(w)));
         if (EffectivelyPaused)
         {
             _audio?.Stop();
@@ -155,7 +169,7 @@ public sealed class AppController : IDisposable
         }
     }
 
-    void OpenSettings()
+    public void OpenSettings()
     {
         if (_settingsWindow != null)
         {
@@ -168,20 +182,31 @@ public sealed class AppController : IDisposable
         _settingsWindow.Activate();
     }
 
-    void SetPaused(bool paused)
+    bool Current(TrayToggle t) => t switch
     {
-        if (_settings.Paused == paused) return;
-        _settings.Paused = paused;
+        TrayToggle.Clock => _settings.ShowClock,
+        TrayToggle.NowPlaying => _settings.ShowNowPlaying,
+        _ => _settings.Paused,
+    };
+
+    void OnTrayToggle(TrayToggle t, bool on)
+    {
+        switch (t)
+        {
+            case TrayToggle.Clock: _settings.ShowClock = on; break;
+            case TrayToggle.NowPlaying: _settings.ShowNowPlaying = on; break;
+            default: _settings.Paused = on; break;
+        }
         OnSettingsChanged();
-        _settingsWindow?.SyncPaused(paused);
+        _settingsWindow?.Reload();
     }
 
     void OnSettingsChanged()
     {
         _settings.Clamp();
-        if (_host != null) _host.Mode = _settings.Monitors; // rebuilds windows if it changed
+        _host?.SetScreens(_settings.Screens, _settings.Monitors); // rebuilds windows if it changed
         ForEachWindow(w => w.ApplySettings(_settings));
-        _tray?.SetPaused(_settings.Paused);
+        foreach (var t in Enum.GetValues<TrayToggle>()) _tray?.Sync(t, Current(t));
 
         if (_settings.StartWithWindows != _lastAutostart)
         {
