@@ -18,6 +18,13 @@ public static class Fullscreen
     public static bool ShouldPause(int notificationState, string? foregroundClass, Box window, Box monitor, IEnumerable<Box> covered) =>
         covered.Contains(monitor) && IsFullscreen(notificationState, foregroundClass, window, monitor);
 
+    /// <summary>
+    /// True when no covered monitor shows its wallpaper, so audio capture can stop too.
+    /// With two monitors and a game on one, the other keeps its visualizer.
+    /// </summary>
+    public static bool AllCoveredHidden(Box? fullscreenMonitor, IReadOnlyCollection<Box> covered) =>
+        fullscreenMonitor is { } fs && covered.Count > 0 && covered.All(b => b == fs);
+
     /// <param name="notificationState">Result of SHQueryUserNotificationState.</param>
     public static bool IsFullscreen(int notificationState, string? foregroundClass, Box window, Box monitor)
     {

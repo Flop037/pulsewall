@@ -35,8 +35,18 @@ public sealed class AppController : IDisposable
     int _frames;
     double _lastFrame;
 
-    /// <summary>Paused by the user, or because a full-screen app is in front.</summary>
-    bool EffectivelyPaused => _settings.Paused || (_settings.AutoPauseFullscreen && _fullscreen?.IsFullscreenActive == true);
+    static Box BoxOf(WallpaperWindow w) =>
+        new(w.MonitorBounds.Left, w.MonitorBounds.Top, w.MonitorBounds.Right, w.MonitorBounds.Bottom);
+
+    List<Box> CoveredMonitors() => (_host?.Windows ?? []).Select(BoxOf).ToList();
+
+    /// <summary>Monitor hidden behind a full-screen app (only counts when auto-pause is on).</summary>
+    Box? HiddenMonitor => _settings.AutoPauseFullscreen ? _fullscreen?.FullscreenMonitor : null;
+
+    bool IsHidden(WallpaperWindow w) => HiddenMonitor is { } m && BoxOf(w) == m;
+
+    /// <summary>Paused by the user, or every covered monitor is behind a full-screen app.</summary>
+    bool EffectivelyPaused => _settings.Paused || Fullscreen.AllCoveredHidden(HiddenMonitor, CoveredMonitors());
 
     public void Start()
     {
@@ -65,12 +75,8 @@ public sealed class AppController : IDisposable
         };
         _ = _nowPlaying.StartAsync();
 
-        _fullscreen = new FullscreenWatcher(() => (_host?.Windows ?? []).Select(w =>
-        {
-            var b = w.MonitorBounds;
-            return new Box(b.Left, b.Top, b.Right, b.Bottom);
-        }));
-        _fullscreen.Changed += _ => ApplyPauseState();
+        _fullscreen = new FullscreenWatcher(CoveredMonitors);
+        _fullscreen.Changed += ApplyPauseState;
         if (_settings.AutoPauseFullscreen) _fullscreen.Start();
 
         _tray = new TrayIcon(OpenSettings, SetPaused, () => Application.Current.Shutdown(), _settings.Paused);
@@ -121,7 +127,10 @@ public sealed class AppController : IDisposable
         if (_raw.Length != _settings.BarCount) _raw = new float[_settings.BarCount];
         _analyzer.Compute(_raw, _settings.Sensitivity);
         _smoother.Update(_raw, dt);
-        ForEachWindow(w => w.Visualizer.SetFrame(_smoother.Levels, _smoother.Peaks));
+        ForEachWindow(w =>
+        {
+            if (!IsHidden(w)) w.Visualizer.SetFrame(_smoother.Levels, _smoother.Peaks);
+        });
 
         if (_smoother.IsAtRest && !_analyzer.HasRecentAudio) StopRendering();
     }
@@ -138,6 +147,11 @@ public sealed class AppController : IDisposable
         else
         {
             _audio?.Start();
+            // A monitor behind a full-screen app gets an empty frame and is skipped until it's visible again.
+            ForEachWindow(w =>
+            {
+                if (IsHidden(w)) w.Visualizer.SetFrame([], []);
+            });
         }
     }
 
@@ -197,8 +211,8 @@ public sealed class AppController : IDisposable
         {
             var windows = _host?.Windows ?? [];
             string sizes = string.Join(" ", windows.Select(w =>
-                $"[{w.MonitorBounds.Width}x{w.MonitorBounds.Height}@{w.MonitorBounds.X},{w.MonitorBounds.Y} vis={w.Visualizer.ActualWidth:0}x{w.Visualizer.ActualHeight:0}]"));
-            Log.Write($"diag rendering={_rendering} paused={EffectivelyPaused} fullscreen={_fullscreen?.IsFullscreenActive} " +
+                $"[{w.MonitorBounds.Width}x{w.MonitorBounds.Height}@{w.MonitorBounds.X},{w.MonitorBounds.Y} vis={w.Visualizer.ActualWidth:0}x{w.Visualizer.ActualHeight:0}{(IsHidden(w) ? " HIDDEN" : "")}]"));
+            Log.Write($"diag rendering={_rendering} paused={EffectivelyPaused} " +
                       $"recentAudio={_analyzer.HasRecentAudio} peak={_analyzer.RecentPeak:0.000} " +
                       $"bars={(_smoother.Levels.Length > 0 ? _smoother.Levels.Max() : 0):0.00} frames={_frames} style={_settings.Style} {sizes}");
             _frames = 0;

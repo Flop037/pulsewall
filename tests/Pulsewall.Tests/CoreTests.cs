@@ -180,6 +180,15 @@ public class FullscreenTests
     }
 
     [Fact]
+    public void GameOnOneOfTwoMonitors_KeepsTheOtherRunning()
+    {
+        var left = new Box(-1920, -1, 0, 1079);
+        Assert.False(Fullscreen.AllCoveredHidden(left, [Monitor, left]));
+        Assert.True(Fullscreen.AllCoveredHidden(Monitor, [Monitor]));
+        Assert.False(Fullscreen.AllCoveredHidden(null, [Monitor]));
+    }
+
+    [Fact]
     public void D3DExclusive_IsFullscreen() =>
         Assert.True(Fullscreen.IsFullscreen(3, null, default, Monitor));
 }
