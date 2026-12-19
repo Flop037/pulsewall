@@ -184,6 +184,12 @@
                             <Canvas x:Name="LayoutCanvas" ClipToBounds="True" />
                         </Border>
                         <Button x:Name="ResetLayoutButton" Content="Reset positions" Margin="0,12,0,0" HorizontalAlignment="Left" />
+                        <TextBlock Text="SAVED LAYOUTS" Style="{StaticResource Group}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <TextBox x:Name="LayoutNameBox" Width="180" MaxLength="24" Text="My layout" />
+                            <Button x:Name="SaveLayoutButton" Content="Save current layout" Margin="8,0,0,0" />
+                        </StackPanel>
+                        <WrapPanel x:Name="SavedLayouts" />
                     </StackPanel>
 
                     <!-- GENERAL -->

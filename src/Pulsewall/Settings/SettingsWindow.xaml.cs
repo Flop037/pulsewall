@@ -206,6 +206,16 @@ public partial class SettingsWindow : Window
         AutoPauseBox.Click += (_, _) => Set(() => _s.AutoPauseFullscreen = AutoPauseBox.IsChecked == true);
         PausedBox.Click += (_, _) => Set(() => _s.Paused = PausedBox.IsChecked == true);
 
+        SaveLayoutButton.Click += (_, _) =>
+        {
+            var name = string.IsNullOrWhiteSpace(LayoutNameBox.Text) ? "My layout" : LayoutNameBox.Text.Trim();
+            Set(() =>
+            {
+                _s.Layouts.RemoveAll(l => l.Name == name); // same name replaces the old one
+                _s.Layouts.Add(SavedLayout.Capture(name, _s));
+            });
+            BuildSavedLayouts();
+        };
         ResetLayoutButton.Click += (_, _) => Set(() =>
         {
             _s.ClockPos = WidgetPos.FromCorner(Corner.TopRight);
@@ -430,8 +440,36 @@ public partial class SettingsWindow : Window
 
     bool _dragging;
 
+    /// <summary>One button per saved layout: click to load it, right-click to delete it.</summary>
+    void BuildSavedLayouts()
+    {
+        SavedLayouts.Children.Clear();
+        if (_s.Layouts.Count == 0)
+        {
+            SavedLayouts.Children.Add(new TextBlock { Text = "None yet. Place your widgets, name the layout and save it.", Opacity = 0.6 });
+            return;
+        }
+        foreach (var layout in _s.Layouts)
+        {
+            var b = new Button
+            {
+                Content = layout.Name, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6),
+                ToolTip = "Click to use this layout. Right-click to delete it.",
+            };
+            b.Click += (_, _) => Set(() => layout.ApplyTo(_s));
+            b.MouseRightButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                Set(() => _s.Layouts.Remove(layout));
+                BuildSavedLayouts();
+            };
+            SavedLayouts.Children.Add(b);
+        }
+    }
+
     void BuildLayoutPage()
     {
+        BuildSavedLayouts();
         BuildScreenMap();
         BuildCornerPickers();
         BuildLayoutCanvas();

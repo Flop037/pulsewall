@@ -15,6 +15,36 @@ public static class VisualizerStyles
 
 }
 
+/// <summary>A named snapshot of where every widget sits.</summary>
+public sealed class SavedLayout
+{
+    public string Name { get; set; } = "";
+    public WidgetPos? ClockPos { get; set; }
+    public WidgetPos? CardPos { get; set; }
+    public WidgetPos? RingPos { get; set; }
+    /// <summary>Positions of the added widgets, by widget id.</summary>
+    public Dictionary<string, WidgetPos> Extras { get; set; } = [];
+
+    public static SavedLayout Capture(string name, AppSettings s) => new()
+    {
+        Name = name,
+        ClockPos = s.ClockPos,
+        CardPos = s.CardPos,
+        RingPos = s.RingPos,
+        Extras = s.Extras.Where(e => e.Pos != null).ToDictionary(e => e.Id, e => e.Pos!),
+    };
+
+    /// <summary>Moves the widgets back; widgets added after this layout was saved stay where they are.</summary>
+    public void ApplyTo(AppSettings s)
+    {
+        if (ClockPos != null) s.ClockPos = ClockPos;
+        if (CardPos != null) s.CardPos = CardPos;
+        if (RingPos != null) s.RingPos = RingPos;
+        foreach (var e in s.Extras)
+            if (Extras.TryGetValue(e.Id, out var pos)) e.Pos = pos;
+    }
+}
+
 public enum WidgetKind { Calendar, System, Note, Countdown, Battery }
 
 /// <summary>An extra widget the user added, placed like the clock.</summary>
@@ -155,6 +185,8 @@ public sealed class AppSettings
     public WidgetPos? RingPos { get; set; }
     /// <summary>Extra widgets added by the user.</summary>
     public List<WidgetItem> Extras { get; set; } = [];
+    /// <summary>Layouts the user saved by name.</summary>
+    public List<SavedLayout> Layouts { get; set; } = [];
 
     // v2 fields, kept so old files migrate to the positions above.
     public Corner NowPlayingCorner { get; set; } = Corner.TopLeft;
@@ -239,6 +271,8 @@ public sealed class AppSettings
         CardPos = (CardPos ?? WidgetPos.FromCorner(NowPlayingCorner)).Clamped();
         RingPos = (RingPos ?? new WidgetPos(0.5, 0.5)).Clamped();
         CustomPalettes = (CustomPalettes ?? []).Where(p => p != null && IsHexColor(p.From) && IsHexColor(p.To)).ToList();
+        Layouts = (Layouts ?? []).Where(l => l != null && !string.IsNullOrWhiteSpace(l.Name)).ToList();
+        foreach (var l in Layouts) l.Extras ??= [];
         Extras = (Extras ?? []).Where(e => e != null && Enum.IsDefined(e.Kind)).ToList();
         for (int i = 0; i < Extras.Count; i++)
         {

@@ -459,3 +459,42 @@ public class V5Tests
     }
 }
 
+
+public class SavedLayoutTests
+{
+    [Fact]
+    public void SaveThenLoad_RestoresPositions_AndLeavesNewWidgetsAlone()
+    {
+        var s = new AppSettings { Extras = [new WidgetItem { Kind = WidgetKind.Note, Id = "a" }] };
+        s.Clamp();
+        s.ClockPos = new WidgetPos(0.1, 0.1);
+        s.Extras[0].Pos = new WidgetPos(0.2, 0.3);
+        var saved = SavedLayout.Capture("Work", s);
+
+        s.ClockPos = new WidgetPos(0.9, 0.9);
+        s.Extras[0].Pos = new WidgetPos(0.8, 0.8);
+        s.Extras.Add(new WidgetItem { Kind = WidgetKind.Battery, Id = "b", Pos = new WidgetPos(0.5, 0.5) });
+        saved.ApplyTo(s);
+
+        Assert.Equal(new WidgetPos(0.1, 0.1), s.ClockPos);
+        Assert.Equal(new WidgetPos(0.2, 0.3), s.Extras[0].Pos);
+        Assert.Equal(new WidgetPos(0.5, 0.5), s.Extras[1].Pos);
+    }
+
+    [Fact]
+    public void Layouts_SurviveSaveAndLoad()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var s = new AppSettings();
+            s.Clamp();
+            s.Layouts.Add(SavedLayout.Capture("Gaming", s));
+            s.Save(path);
+            var back = AppSettings.Load(path);
+            Assert.Equal("Gaming", back.Layouts.Single().Name);
+            Assert.Equal(s.ClockPos, back.Layouts[0].ClockPos);
+        }
+        finally { File.Delete(path); }
+    }
+}
