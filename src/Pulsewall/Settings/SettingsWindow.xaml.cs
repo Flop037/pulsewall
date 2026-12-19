@@ -362,22 +362,72 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>Text colour: the theme's, the visualizer's first colour, or any hex.</summary>
+    /// <summary>
+    /// Text colour: a swatch that opens a pop-up with "Default" (the theme's text colour), "Accent"
+    /// (the visualizer's first colour) and the full colour picker for anything else.
+    /// </summary>
     FrameworkElement ColourBox(WidgetBlock block)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal };
-        var mode = new ComboBox { ItemsSource = new[] { "Default", "Accent", "Custom" }, Width = 95, Margin = new Thickness(0, 0, 4, 0) };
-        var hex = new TextBox { Width = 80, MaxLength = 7, Text = block.Color.StartsWith('#') ? block.Color : "#FFFFFF" };
-        mode.SelectedIndex = block.Color switch { "" => 0, "accent" => 1, _ => 2 };
-        hex.IsEnabled = mode.SelectedIndex == 2;
-        mode.SelectionChanged += (_, _) =>
+        var swatch = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1),
+                                  BorderBrush = new SolidColorBrush(Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF)) };
+        var label = new TextBlock { Margin = new Thickness(8, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
+        var button = new Button
         {
-            hex.IsEnabled = mode.SelectedIndex == 2;
-            Set(() => block.Color = mode.SelectedIndex switch { 0 => "", 1 => "accent", _ => Hex(hex.Text) ?? "#FFFFFF" });
+            Padding = new Thickness(6, 3, 8, 3), ToolTip = "Text colour",
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { swatch, label } },
         };
-        hex.TextChanged += (_, _) => { if (mode.SelectedIndex == 2 && Hex(hex.Text) is { } c) Set(() => block.Color = c); };
-        panel.Children.Add(mode);
-        panel.Children.Add(hex);
-        return panel;
+
+        void Show()
+        {
+            var (color, name) = block.Color switch
+            {
+                "" => (_s.Theme == AppTheme.Dark ? Colors.White : Color.FromRgb(0x1C, 0x1B, 0x22), "Default"),
+                "accent" => (Palettes.Parse(_s.Colors)[0], "Accent"),
+                var hex => ((Color)ColorConverter.ConvertFromString(hex), "Custom"),
+            };
+            swatch.Background = new SolidColorBrush(color);
+            label.Text = name;
+        }
+        Show();
+
+        var picker = new ColorPicker();
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            StaysOpen = false, AllowsTransparency = true,
+        };
+        Button Choice(string text, string value)
+        {
+            var b = new Button { Content = text, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0) };
+            b.Click += (_, _) => { Set(() => block.Color = value); Show(); popup.IsOpen = false; };
+            return b;
+        }
+        picker.ColorChanged += c =>
+        {
+            Set(() => block.Color = $"#{c.R:X2}{c.G:X2}{c.B:X2}");
+            Show();
+        };
+        popup.Child = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x20, 0x20, 0x26)), CornerRadius = new CornerRadius(10),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+            Padding = new Thickness(14), Margin = new Thickness(0, 4, 0, 0),
+            Child = new StackPanel
+            {
+                Children =
+                {
+                    new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12),
+                                     Children = { Choice("Default", ""), Choice("Accent", "accent") } },
+                    picker,
+                },
+            },
+        };
+        button.Click += (_, _) =>
+        {
+            if (block.Color.StartsWith('#')) picker.Color = (Color)ColorConverter.ConvertFromString(block.Color);
+            popup.IsOpen = true;
+        };
+        return new Grid { Children = { button, popup } };
     }
 
     // ---------------- Extra widgets ----------------
