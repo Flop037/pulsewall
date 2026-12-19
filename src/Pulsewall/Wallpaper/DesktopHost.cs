@@ -93,15 +93,21 @@ public sealed class DesktopHost : IDisposable
         {
             var window = _factory(screen.Bounds, virt, screen.WorkingArea);
             var hwnd = new WindowInteropHelper(window).EnsureHandle();
+            var raised = defView != IntPtr.Zero;
+            // Raised desktop (Win11 24H2+): Progman has no drawing surface of its own
+            // (WS_EX_NOREDIRECTIONBITMAP), so only a layered child gets composed on screen.
+            if (raised) KeepLayered(hwnd);
             MakeChild(hwnd);
             Native.SetParent(hwnd, parent);
-            if (defView != IntPtr.Zero) // raised-desktop layout: sit right below the icons
+            if (raised) // sit right below the icons
                 Native.SetWindowPos(hwnd, defView, 0, 0, 0, 0, Native.SWP_NOACTIVATE | Native.SWP_NOSIZE | Native.SWP_NOMOVE);
             window.Show();
             var b = screen.Bounds;
             // Parent coordinates start at the virtual-screen origin.
             Native.SetWindowPos(hwnd, IntPtr.Zero, b.Left - virt.Left, b.Top - virt.Top, b.Width, b.Height,
                 Native.SWP_NOACTIVATE | Native.SWP_NOZORDER | Native.SWP_SHOWWINDOW | Native.SWP_FRAMECHANGED);
+            if (raised && !Native.SetLayeredWindowAttributes(hwnd, 0, 255, Native.LWA_ALPHA))
+                Log.Write($"Could not make the wallpaper window layered (error {System.Runtime.InteropServices.Marshal.GetLastWin32Error()}); it may be invisible.");
             _windows.Add((window, hwnd));
         }
 
@@ -109,6 +115,29 @@ public sealed class DesktopHost : IDisposable
         _dirty = false;
         Log.Write($"Covering {_windows.Count} monitor(s) ({(defView != IntPtr.Zero ? "raised-desktop" : "classic")} layout).");
         WindowsChanged?.Invoke();
+    }
+
+    // WPF removes WS_EX_LAYERED from its windows unless AllowsTransparency is on (which uses the
+    // slow UpdateLayeredWindow path). A subclass in front of WPF's window procedure puts it back
+    // on every ex-style change. Kept in a static field so the delegate is never collected.
+    static readonly Native.SubclassProc LayeredKeeper = (hwnd, msg, wParam, lParam, _, _) =>
+    {
+        var result = Native.DefSubclassProc(hwnd, msg, wParam, lParam);
+        if (msg == Native.WM_STYLECHANGING && (int)wParam == Native.GWL_EXSTYLE)
+        {
+            var ss = System.Runtime.InteropServices.Marshal.PtrToStructure<Native.STYLESTRUCT>(lParam);
+            ss.styleNew |= (uint)Native.WS_EX_LAYERED;
+            System.Runtime.InteropServices.Marshal.StructureToPtr(ss, lParam, false);
+        }
+        return result;
+    };
+
+    static void KeepLayered(IntPtr hwnd)
+    {
+        Native.SetWindowSubclass(hwnd, LayeredKeeper, 1, IntPtr.Zero);
+        var ex = (long)Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+        Native.SetWindowLongPtr(hwnd, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_LAYERED));
+        Native.SetLayeredWindowAttributes(hwnd, 0, 255, Native.LWA_ALPHA);
     }
 
     /// <summary>Returns the window our wallpaper windows must be children of.</summary>

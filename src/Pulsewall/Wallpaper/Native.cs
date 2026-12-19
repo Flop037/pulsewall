@@ -62,6 +62,25 @@ internal static partial class Native
 
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
+    public const long WS_EX_LAYERED = 0x00080000;
+    public const uint LWA_ALPHA = 0x2;
+    public const uint WM_STYLECHANGING = 0x007C;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct STYLESTRUCT { public uint styleOld; public uint styleNew; }
+
+    public delegate IntPtr SubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr refData);
+
+    [DllImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowSubclass(IntPtr hwnd, SubclassProc proc, UIntPtr id, IntPtr refData);
+
+    [DllImport("comctl32.dll")]
+    public static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     public const long WS_CHILD = 0x40000000;
     public const long WS_POPUP = 0x80000000;
     public const long WS_EX_TOOLWINDOW = 0x00000080;
