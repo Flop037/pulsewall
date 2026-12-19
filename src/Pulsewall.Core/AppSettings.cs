@@ -12,6 +12,27 @@ public static class VisualizerStyles
 {
     /// <summary>Styles drawn as a square placed anywhere on the screen; the rest fill a strip along the bottom.</summary>
     public static bool IsCentred(this VisualizerStyle s) => s is VisualizerStyle.Ring or VisualizerStyle.Orb or VisualizerStyle.Orbit;
+
+}
+
+public enum WidgetKind { Calendar, System, Note, Countdown, Battery }
+
+/// <summary>An extra widget the user added, placed like the clock.</summary>
+public sealed class WidgetItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public WidgetKind Kind { get; set; }
+    public WidgetPos? Pos { get; set; }
+    /// <summary>Note text, or the countdown's title.</summary>
+    public string Text { get; set; } = "";
+    /// <summary>Countdown target (local time).</summary>
+    public DateTime? Target { get; set; }
+
+    public static string NameOf(WidgetKind k) => k switch
+    {
+        WidgetKind.System => "System (CPU & RAM)",
+        _ => k.ToString(),
+    };
 }
 
 /// <summary>Look of the animated backdrop.</summary>
@@ -111,6 +132,8 @@ public sealed class AppSettings
     public string BarColor { get; set; } = "#FF6B35";
     /// <summary>Second colour of the gradient; empty means one solid colour.</summary>
     public string BarColor2 { get; set; } = "#FFC15E";
+    /// <summary>Palettes the user made and saved.</summary>
+    public List<Palette> CustomPalettes { get; set; } = [];
 
     // --- Background ---
     public BackgroundMode Background { get; set; } = BackgroundMode.Animated;
@@ -130,6 +153,8 @@ public sealed class AppSettings
     public WidgetPos? CardPos { get; set; }
     /// <summary>Centre of the Ring visualizer.</summary>
     public WidgetPos? RingPos { get; set; }
+    /// <summary>Extra widgets added by the user.</summary>
+    public List<WidgetItem> Extras { get; set; } = [];
 
     // v2 fields, kept so old files migrate to the positions above.
     public Corner NowPlayingCorner { get; set; } = Corner.TopLeft;
@@ -146,7 +171,26 @@ public sealed class AppSettings
 
     /// <summary>Y of the corner picker's bottom row: above the bars or wave, or near the bottom for centred styles.</summary>
     [JsonIgnore]
-    public double BottomRowY => Style.IsCentred() ? 0.95 : Math.Round(Math.Clamp(1 - HeightPercent / 100 - 0.05, 0.4, 0.95), 3);
+    public double BottomRowY => Style.IsCentred() || MidStrip
+        ? 0.95
+        : Math.Round(Math.Clamp(1 - StripShare - 0.05, 0.3, 0.95), 3);
+
+    /// <summary>Strings, and the Mirrored and Line waves, run across the middle of the screen instead of along the bottom.</summary>
+    [JsonIgnore]
+    public bool MidStrip => Style == VisualizerStyle.Strings
+                            || (Style == VisualizerStyle.Wave && WaveShape is WaveShape.Mirrored or WaveShape.Line);
+
+    /// <summary>
+    /// Height of a strip style as a share of the screen, from the size slider. Bars and Mountains get a
+    /// little extra, and middle strips twice as much since they grow both up and down from a centre line.
+    /// </summary>
+    [JsonIgnore]
+    public double StripShare => Math.Min(0.9, HeightPercent / 100 * (MidStrip ? 2.0 : Style switch
+    {
+        VisualizerStyle.Bars => 1.25,
+        VisualizerStyle.Mountains => 1.35,
+        _ => 1.0,
+    }));
 
     public static readonly Palette[] Palettes =
     [
@@ -194,6 +238,16 @@ public sealed class AppSettings
         ClockPos = (ClockPos ?? WidgetPos.FromCorner(ClockCorner)).Clamped();
         CardPos = (CardPos ?? WidgetPos.FromCorner(NowPlayingCorner)).Clamped();
         RingPos = (RingPos ?? new WidgetPos(0.5, 0.5)).Clamped();
+        CustomPalettes = (CustomPalettes ?? []).Where(p => p != null && IsHexColor(p.From) && IsHexColor(p.To)).ToList();
+        Extras = (Extras ?? []).Where(e => e != null && Enum.IsDefined(e.Kind)).ToList();
+        for (int i = 0; i < Extras.Count; i++)
+        {
+            var e = Extras[i];
+            e.Id = string.IsNullOrWhiteSpace(e.Id) ? Guid.NewGuid().ToString("N")[..8] : e.Id;
+            e.Text ??= "";
+            // New widgets start in the middle-left, stacked so they don't land on top of each other.
+            e.Pos = (e.Pos ?? new WidgetPos(0.03, Math.Min(0.3 + i * 0.12, 0.8))).Clamped();
+        }
         Screens = (Screens ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
         return this;
     }

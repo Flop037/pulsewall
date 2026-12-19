@@ -1,4 +1,4 @@
-using Pulsewall.Core;
+﻿using Pulsewall.Core;
 
 namespace Pulsewall.Tests;
 
@@ -386,7 +386,7 @@ public class V4Tests
     public void BottomRow_SitsAboveTheBars_ButNotForCentredStyles()
     {
         var s = new AppSettings { Style = VisualizerStyle.Bars, HeightPercent = 26 };
-        Assert.Equal(0.69, s.BottomRowY, 3);
+        Assert.Equal(0.625, s.BottomRowY, 3); // bars get 1.25x the slider height
         s.Style = VisualizerStyle.Orb;
         Assert.Equal(0.95, s.BottomRowY);
     }
@@ -399,3 +399,63 @@ public class V4Tests
     [InlineData(VisualizerStyle.Strings, false)]
     public void CentredStyles(VisualizerStyle style, bool centred) => Assert.Equal(centred, style.IsCentred());
 }
+
+public class V5Tests
+{
+    [Fact]
+    public void Countdown_Formats()
+    {
+        var now = new DateTime(2026, 12, 19, 10, 0, 0);
+        Assert.Equal("12 d 14:00", WidgetText.Countdown(now, new DateTime(2027, 1, 1)));
+        Assert.Equal("01:02:03", WidgetText.Countdown(now, now.AddHours(1).AddMinutes(2).AddSeconds(3)));
+        Assert.Equal("Now", WidgetText.Countdown(now, now.AddSeconds(-1)));
+    }
+
+    [Fact]
+    public void MonthGrid_StartsOnTheRightWeekday()
+    {
+        // 1 December 2026 is a Tuesday.
+        var g = WidgetText.MonthGrid(2026, 12, DayOfWeek.Monday);
+        Assert.Equal(0, g[0, 0]);
+        Assert.Equal(1, g[0, 1]);
+        Assert.Equal(31, g[4, 3]);
+    }
+
+    [Fact]
+    public void Cpu_Busy() => Assert.Equal(0.75, WidgetText.CpuBusy(0, 0, 0, 25, 60, 40), 3);
+
+    [Fact]
+    public void MidStrip_ForStringsAndCentredWaves()
+    {
+        var s = new AppSettings { Style = VisualizerStyle.Wave, WaveShape = WaveShape.Filled };
+        Assert.False(s.MidStrip);
+        s.WaveShape = WaveShape.Line;
+        Assert.True(s.MidStrip);
+        s.Style = VisualizerStyle.Strings;
+        Assert.True(s.MidStrip);
+        Assert.Equal(0.95, s.BottomRowY);
+    }
+
+    [Fact]
+    public void Extras_GetIdsAndStackedPositions()
+    {
+        var s = new AppSettings { Extras = [new WidgetItem { Kind = WidgetKind.Note, Id = "" }, new WidgetItem { Kind = WidgetKind.Calendar }] };
+        s.Clamp();
+        Assert.False(string.IsNullOrEmpty(s.Extras[0].Id));
+        Assert.NotEqual(s.Extras[0].Pos, s.Extras[1].Pos);
+    }
+
+    [Fact]
+    public void CustomPalettes_RoundTrip()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var s = new AppSettings { CustomPalettes = [new Palette("Mine", "#112233", "#445566")] };
+            s.Save(path);
+            Assert.Equal("Mine", AppSettings.Load(path).CustomPalettes.Single().Name);
+        }
+        finally { File.Delete(path); }
+    }
+}
+

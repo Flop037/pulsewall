@@ -126,6 +126,27 @@ public sealed class Backdrop : Grid
             Drift(move, TranslateTransform.XProperty, w * ax, px, i * 0.37);
             Drift(move, TranslateTransform.YProperty, h * ay, py, i * 0.61);
         }
+        AddFaintPatches(w, h, colors);
+    }
+
+    // Small, dim patches spread over the rest of the screen so the colour isn't only in the main spots.
+    static readonly (double Cx, double Cy, double Size, double Period)[] Patches =
+    [
+        (0.92, 0.12, 0.55, 88), (0.06, 0.85, 0.60, 103), (0.42, 0.62, 0.50, 131),
+        (0.70, 0.40, 0.45, 77), (0.18, 0.55, 0.40, 117), (0.95, 0.90, 0.50, 95),
+    ];
+
+    void AddFaintPatches(double w, double h, Color[] colors)
+    {
+        byte alpha = (byte)(Dark ? 0x1C : 0x26);
+        for (int i = 0; i < Patches.Length; i++)
+        {
+            var (cx, cy, size, period) = Patches[i];
+            double d = h * size;
+            var move = AddSoftShape(d, d, colors[i % colors.Length], alpha, w * cx - d / 2, h * cy - d / 2);
+            Drift(move, TranslateTransform.XProperty, w * 0.06, period, i * 0.29);
+            Drift(move, TranslateTransform.YProperty, h * 0.05, period * 0.8, i * 0.47);
+        }
     }
 
     // ---------------- Aurora ----------------
@@ -143,6 +164,7 @@ public sealed class Backdrop : Grid
             Drift(move, TranslateTransform.XProperty, w * 0.22, period, i * 0.3);
             Drift(move, TranslateTransform.YProperty, h * 0.05, period * 0.7, i * 0.5);
         }
+        AddFaintPatches(w, h, colors);
     }
 
     // ---------------- Gradient ----------------

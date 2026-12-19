@@ -85,7 +85,32 @@ public partial class WallpaperWindow : Window
         });
         _card.SetTheme(settings.Theme);
         _card.Enabled = settings.ShowNowPlaying;
+        SyncExtras(settings, look.From);
         Relayout();
+    }
+
+    readonly Dictionary<string, ExtraWidget> _extras = [];
+
+    /// <summary>Adds, updates and removes the user's extra widgets to match the settings.</summary>
+    void SyncExtras(AppSettings settings, Color accent)
+    {
+        var wanted = settings.Extras.Select(e => e.Id).ToHashSet();
+        foreach (var id in _extras.Keys.Where(id => !wanted.Contains(id)).ToList())
+        {
+            WidgetLayer.Children.Remove(_extras[id]);
+            _extras.Remove(id);
+        }
+        foreach (var item in settings.Extras)
+        {
+            if (!_extras.TryGetValue(item.Id, out var widget))
+            {
+                widget = new ExtraWidget();
+                widget.SizeChanged += (_, _) => PlaceWidgets();
+                _extras[item.Id] = widget;
+                WidgetLayer.Children.Add(widget);
+            }
+            widget.Apply(item, settings.Theme, accent);
+        }
     }
 
     public void SetTrack(TrackInfo? track) => _card.Show(track);
@@ -130,9 +155,10 @@ public partial class WallpaperWindow : Window
         else
         {
             Visualizer.Width = double.NaN;
-            Visualizer.Height = size;
+            Visualizer.Height = h * _settings.StripShare;
             Visualizer.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Visualizer.VerticalAlignment = VerticalAlignment.Bottom;
+            // Strings runs through the middle of the usable area; the other strips sit on the taskbar.
+            Visualizer.VerticalAlignment = _settings.MidStrip ? VerticalAlignment.Center : VerticalAlignment.Bottom;
             Visualizer.Margin = new Thickness(0, 0, 0, reserved);
         }
 
@@ -146,6 +172,8 @@ public partial class WallpaperWindow : Window
         double h = (ActualHeight > 0 ? ActualHeight : _bounds.Height / Scale) - Reserved;
         Place(_clock, _settings.ClockPos);
         Place(_card, _settings.CardPos);
+        foreach (var item in _settings.Extras)
+            if (_extras.TryGetValue(item.Id, out var widget)) Place(widget, item.Pos);
 
         void Place(FrameworkElement e, WidgetPos? pos)
         {

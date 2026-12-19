@@ -23,9 +23,10 @@ public sealed class VisualizerView : FrameworkElement
     // Per-band brushes and pens, rebuilt only when the look or band count changes.
     Brush[] _fill = [], _solid = [];
     Pen[] _spoke = [];
-    Brush? _waveStroke, _waveFill, _orbCore, _orbHalo;
+    Brush? _waveStroke, _waveFill, _orbCore;
+    Brush[] _orbLayers = [];
     Brush[] _ridgeFill = [];
-    Pen? _orbPen, _orbPen2, _centrePen;
+    Pen? _orbEdge, _centrePen;
     // Mountains: slower-falling copies of the levels for the ridges behind.
     float[] _mid = [], _far = [];
     static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
@@ -116,17 +117,17 @@ public sealed class VisualizerView : FrameworkElement
         _wavePen = Frozen(new Pen(_waveStroke, _look.Wave == WaveShape.Line ? 4 : 2.5) { LineJoin = PenLineJoin.Round });
         _basePen = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.From, 0x40)), 1.5));
 
-        var core = new RadialGradientBrush { GradientOrigin = new Point(0.4, 0.35) };
-        core.GradientStops.Add(new GradientStop(Lerp(_look.To, Colors.White, 0.35), 0));
-        core.GradientStops.Add(new GradientStop(_look.From, 0.7));
-        core.GradientStops.Add(new GradientStop(WithAlpha(_look.From, 0xC0), 1));
-        _orbCore = Frozen(core);
-        _orbHalo = Frozen(new RadialGradientBrush(new GradientStopCollection
+        var mixed = Lerp(_look.From, _look.To, 0.5);
+        Brush Layer(Color inner, Color outer, byte a) => Frozen(new RadialGradientBrush(new GradientStopCollection
         {
-            new(WithAlpha(_look.From, 0x70), 0.45), new(WithAlpha(_look.To, 0x00), 1),
+            new(WithAlpha(inner, a), 0.0), new(WithAlpha(outer, (byte)(a * 0.7)), 0.75), new(WithAlpha(outer, (byte)(a * 0.25)), 1.0),
         }));
-        _orbPen = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.From, 0xB0)), 2));
-        _orbPen2 = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.To, 0x90)), 1.5));
+        _orbLayers = [Layer(_look.To, _look.From, 0x55), Layer(mixed, _look.To, 0x70), Layer(_look.From, mixed, 0x90)];
+        _orbCore = Frozen(new RadialGradientBrush(new GradientStopCollection
+        {
+            new(Color.FromArgb(0xF0, 255, 255, 255), 0), new(WithAlpha(Lerp(_look.From, Colors.White, 0.5), 0x90), 0.4), new(WithAlpha(_look.From, 0), 1),
+        }));
+        _orbEdge = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.To, 0x70)), 1.5));
         _centrePen = Frozen(new Pen(new SolidColorBrush(WithAlpha(_look.From, 0x30)), 1));
         _ridgeFill =
         [
@@ -314,13 +315,18 @@ public sealed class VisualizerView : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         double side = w * 0.04;
         double slot = (w - 2 * side) / Math.Max(1, n - 1);
-        bool mirrored = _look.Wave == WaveShape.Mirrored;
-        double baseline = mirrored ? h / 2 : h - 2;
-        double usable = mirrored ? h * 0.46 : h * 0.92;
+        bool mirrored = _look.Wave == WaveShape.Mirrored, isLine = _look.Wave == WaveShape.Line;
+        // Mirrored and Line sit across the middle; Filled rises from the bottom.
+        double baseline = mirrored || isLine ? h / 2 : h - 2;
+        double usable = mirrored || isLine ? h * 0.46 : h * 0.92;
 
         var top = new Point[n];
         for (int i = 0; i < n; i++)
-            top[i] = new Point(side + i * slot, baseline - _levels[i] * usable);
+        {
+            // Line swings up and down around the centre, like an oscilloscope trace.
+            double sign = isLine && i % 2 == 1 ? -1 : 1;
+            top[i] = new Point(side + i * slot, baseline - sign * _levels[i] * usable);
+        }
 
         if (mirrored)
         {
@@ -372,22 +378,45 @@ public sealed class VisualizerView : FrameworkElement
         return sum / (b - a);
     }
 
-    /// <summary>A glowing ball that swells with the bass, with echo rings for the mids and highs.</summary>
+    /// <summary>
+    /// A soft liquid blob: three translucent layers, each a smooth closed shape that bulges where its slice of
+    /// the spectrum is loud and slowly turns, with a small bright core that brightens with the bass.
+    /// </summary>
     void RenderOrb(DrawingContext dc)
     {
+        const int points = 10;
         double size = Math.Min(ActualWidth, ActualHeight), max = size / 2;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
-        double bass = Average(0, 0.12), mid = Average(0.12, 0.5), high = Average(0.5, 1);
-        double r = max * (0.30 + 0.20 * bass);
-        dc.DrawEllipse(_orbHalo, null, c, r * 1.9, r * 1.9);
-        dc.DrawEllipse(_orbCore, null, c, r, r);
-        dc.PushOpacity(0.25 + 0.75 * mid);
-        double r2 = r * 1.18 + mid * max * 0.22;
-        dc.DrawEllipse(null, _orbPen, c, r2, r2);
-        dc.Pop();
-        dc.PushOpacity(0.15 + 0.85 * high);
-        double r3 = r * 1.4 + high * max * 0.32;
-        dc.DrawEllipse(null, _orbPen2, c, Math.Min(r3, max - 2), Math.Min(r3, max - 2));
+        double t = Clock.Elapsed.TotalSeconds;
+        double bass = Average(0, 0.12);
+
+        for (int layer = 0; layer < 3; layer++)
+        {
+            double baseR = max * (0.50 - layer * 0.11);
+            double spin = t * (0.12 + 0.07 * layer) * (layer % 2 == 0 ? 1 : -1);
+            var pts = new Point[points];
+            for (int k = 0; k < points; k++)
+            {
+                // Each point listens to one slice of the spectrum; layers are offset so they bulge in different places.
+                int slice = (k + layer * 3) % points;
+                double level = Average((double)slice / points, (double)(slice + 1) / points);
+                double wobble = Math.Sin(t * 1.1 + k * 1.9 + layer * 2.3) * max * 0.025;
+                double r = baseR + level * max * 0.22 + wobble;
+                pts[k] = Polar(c, Math.Min(r, max - 2), spin + k * 2 * Math.PI / points);
+            }
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
+            {
+                ctx.BeginFigure(pts[0], true, true);
+                AddSmoothCurve(ctx, pts, closed: true);
+            }
+            g.Freeze();
+            dc.DrawGeometry(_orbLayers[layer], layer == 0 ? _orbEdge : null, g);
+        }
+
+        double core = max * (0.10 + 0.08 * bass);
+        dc.PushOpacity(0.55 + 0.45 * bass);
+        dc.DrawEllipse(_orbCore, null, c, core, core);
         dc.Pop();
     }
 
@@ -441,7 +470,7 @@ public sealed class VisualizerView : FrameworkElement
         double w = ActualWidth, h = ActualHeight, side = w * 0.02;
         double slot = (w - 2 * side) / Math.Max(1, n - 1);
         float[][] layers = [_far, _mid, _levels];
-        double[] scale = [0.95, 0.85, 0.75];
+        double[] scale = [1.0, 0.93, 0.86];
         for (int l = 0; l < 3; l++)
         {
             var pts = new Point[n];

@@ -78,6 +78,7 @@ public partial class SettingsWindow : Window
         FromBox.Text = _s.BarColor;
         ToBox.Text = _s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor;
         SingleColourBox.IsChecked = _s.BarColor2.Length == 0;
+        SelectTarget(_editTo);
         MotionSlider.Value = _s.BackdropMotion;
         ReactsBox.IsChecked = _s.BackdropReacts;
         ShowClockBox.IsChecked = _s.ShowClock;
@@ -86,8 +87,79 @@ public partial class SettingsWindow : Window
         AutostartBox.IsChecked = _s.StartWithWindows;
         AutoPauseBox.IsChecked = _s.AutoPauseFullscreen;
         PausedBox.IsChecked = _s.Paused;
+        BuildExtrasPage();
         _loading = false;
         Refresh();
+    }
+
+    // ---------------- Extra widgets ----------------
+
+    void BuildExtrasPage()
+    {
+        AddWidgetButtons.Children.Clear();
+        foreach (var kind in Enum.GetValues<WidgetKind>())
+        {
+            var b = new Button { Content = "+ " + WidgetItem.NameOf(kind), Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 6, 12, 6) };
+            b.Click += (_, _) =>
+            {
+                var item = new WidgetItem { Kind = kind };
+                if (kind == WidgetKind.Countdown) { item.Text = "New Year"; item.Target = new DateTime(DateTime.Now.Year + 1, 1, 1); }
+                Set(() => _s.Extras.Add(item));
+                BuildExtrasList();
+            };
+            AddWidgetButtons.Children.Add(b);
+        }
+        BuildExtrasList();
+    }
+
+    void BuildExtrasList()
+    {
+        ExtrasList.Children.Clear();
+        if (_s.Extras.Count == 0)
+        {
+            ExtrasList.Children.Add(new TextBlock { Text = "None yet. Add one above, then move it on the Layout page.", Opacity = 0.6 });
+            return;
+        }
+        foreach (var item in _s.Extras)
+        {
+            var row = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var head = new DockPanel { LastChildFill = true };
+            var remove = new Button { Content = "Remove", Padding = new Thickness(10, 3, 10, 3) };
+            remove.Click += (_, _) => { Set(() => _s.Extras.Remove(item)); BuildExtrasList(); };
+            DockPanel.SetDock(remove, Dock.Right);
+            head.Children.Add(remove);
+            head.Children.Add(new TextBlock { Text = WidgetItem.NameOf(item.Kind), FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(head);
+
+            if (item.Kind == WidgetKind.Note)
+            {
+                var box = new TextBox { Text = item.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60, MaxLength = 400, Margin = new Thickness(0, 6, 0, 0) };
+                box.TextChanged += (_, _) => Set(() => item.Text = box.Text);
+                row.Children.Add(box);
+            }
+            else if (item.Kind == WidgetKind.Countdown)
+            {
+                var line = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+                var title = new TextBox { Text = item.Text, Width = 170, MaxLength = 30, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Title" };
+                var date = new DatePicker { SelectedDate = item.Target?.Date, Width = 150, Margin = new Thickness(0, 0, 8, 0) };
+                var time = new TextBox { Text = (item.Target ?? DateTime.Today).ToString("HH:mm"), Width = 70, MaxLength = 5, ToolTip = "Time, like 18:30" };
+                void Save() => Set(() =>
+                {
+                    item.Text = title.Text;
+                    var day = date.SelectedDate ?? DateTime.Today;
+                    var t = TimeSpan.TryParse(time.Text, out var parsed) && parsed < TimeSpan.FromDays(1) ? parsed : TimeSpan.Zero;
+                    item.Target = day.Date + t;
+                });
+                title.TextChanged += (_, _) => Save();
+                date.SelectedDateChanged += (_, _) => Save();
+                time.LostFocus += (_, _) => Save();
+                line.Children.Add(title);
+                line.Children.Add(date);
+                line.Children.Add(time);
+                row.Children.Add(line);
+            }
+            ExtrasList.Children.Add(row);
+        }
     }
 
     void WireControls()
@@ -105,6 +177,21 @@ public partial class SettingsWindow : Window
         {
             if (Hex(ToBox.Text) is { } c && SingleColourBox.IsChecked != true) Set(() => _s.BarColor2 = c, rebuildPalettes: true);
         };
+        EditFromButton.Click += (_, _) => SelectTarget(editTo: false);
+        EditToButton.Click += (_, _) => SelectTarget(editTo: true);
+        Picker.ColorChanged += c =>
+        {
+            var hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            if (_editTo) { SingleColourBox.IsChecked = false; ToBox.Text = hex; }
+            else FromBox.Text = hex;
+        };
+        SavePaletteButton.Click += (_, _) => Set(() =>
+        {
+            var name = string.IsNullOrWhiteSpace(PaletteNameBox.Text) ? "My palette" : PaletteNameBox.Text.Trim();
+            var to = _s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor;
+            _s.CustomPalettes.RemoveAll(p => p.Name == name);
+            _s.CustomPalettes.Add(new Palette(name, _s.BarColor, to));
+        }, rebuildPalettes: true);
         SingleColourBox.Click += (_, _) => Set(() =>
             _s.BarColor2 = SingleColourBox.IsChecked == true ? "" : Hex(ToBox.Text) ?? _s.BarColor, rebuildPalettes: true);
 
@@ -124,7 +211,20 @@ public partial class SettingsWindow : Window
             _s.ClockPos = WidgetPos.FromCorner(Corner.TopRight);
             _s.CardPos = WidgetPos.FromCorner(Corner.TopLeft);
             _s.RingPos = new WidgetPos(0.5, 0.5);
+            foreach (var e in _s.Extras) e.Pos = null; // Clamp stacks them down the left side again
         });
+    }
+
+    bool _editTo;
+
+    /// <summary>Which colour the picker edits: the bass (first) or treble (second) colour.</summary>
+    void SelectTarget(bool editTo)
+    {
+        _editTo = editTo;
+        EditFromButton.IsChecked = !editTo;
+        EditToButton.IsChecked = editTo;
+        var hex = editTo && _s.BarColor2.Length > 0 ? _s.BarColor2 : _s.BarColor;
+        Picker.Color = (Color)ColorConverter.ConvertFromString(hex);
     }
 
     static string? Hex(string text)
@@ -233,8 +333,9 @@ public partial class SettingsWindow : Window
     void BuildPaletteChoices()
     {
         PaletteChoices.Children.Clear();
-        foreach (var p in AppSettings.Palettes)
+        foreach (var p in AppSettings.Palettes.Concat(_s.CustomPalettes))
         {
+            bool custom = !AppSettings.Palettes.Contains(p);
             var from = (Color)ColorConverter.ConvertFromString(p.From);
             var to = (Color)ColorConverter.ConvertFromString(p.To);
             bool selected = string.Equals(_s.BarColor, p.From, StringComparison.OrdinalIgnoreCase)
@@ -257,6 +358,15 @@ public partial class SettingsWindow : Window
                     },
                 },
             };
+            if (custom)
+            {
+                card.ToolTip = "Your palette. Right-click to delete it.";
+                card.MouseRightButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    Set(() => _s.CustomPalettes.Remove(p), rebuildPalettes: true);
+                };
+            }
             card.Click += (_, _) =>
             {
                 _loading = true;
@@ -265,6 +375,7 @@ public partial class SettingsWindow : Window
                 SingleColourBox.IsChecked = false;
                 _loading = false;
                 Set(() => { _s.BarColor = p.From; _s.BarColor2 = p.To; }, rebuildPalettes: true);
+                SelectTarget(_editTo);
             };
             PaletteChoices.Children.Add(card);
         }
@@ -285,8 +396,9 @@ public partial class SettingsWindow : Window
         else
         {
             PreviewVisualizer.Width = double.NaN;
-            PreviewVisualizer.Height = h * 0.55;
-            PreviewVisualizer.VerticalAlignment = VerticalAlignment.Bottom;
+            bool mid = _s.MidStrip;
+            PreviewVisualizer.Height = h * (mid ? 0.8 : 0.55);
+            PreviewVisualizer.VerticalAlignment = mid ? VerticalAlignment.Center : VerticalAlignment.Bottom;
         }
     }
 
@@ -341,6 +453,8 @@ public partial class SettingsWindow : Window
         if (_s.ShowNowPlaying) Add("Now playing", _s.CardPos!, bottom, p => _s.CardPos = p);
         if (_s.Style.IsCentred()) Add(_s.Style.ToString(), _s.RingPos!, 0.95, p => _s.RingPos = p,
             col => col switch { 0 => 0.25, 1 => 0.5, _ => 0.75 }, row => row switch { 0 => 0.3, 1 => 0.5, _ => 0.7 });
+        foreach (var item in _s.Extras)
+            Add(WidgetItem.NameOf(item.Kind), item.Pos!, bottom, p => item.Pos = p);
         if (CornerPickers.Children.Count == 0)
             CornerPickers.Children.Add(new TextBlock { Text = "Turn on the clock or the song card on the Widgets page to place them.", Opacity = 0.6 });
 
@@ -440,8 +554,8 @@ public partial class SettingsWindow : Window
         AddRect(0, ch - taskbar, cw, taskbar, new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)), "taskbar");
         if (!_s.Style.IsCentred())
         {
-            double vh = ch * _s.HeightPercent / 100;
-            AddRect(0, usableH - vh, cw, vh, tint, _s.Style.ToString().ToLowerInvariant());
+            double vh = ch * _s.StripShare;
+            AddRect(0, _s.MidStrip ? (usableH - vh) / 2 : usableH - vh, cw, vh, tint, _s.Style.ToString().ToLowerInvariant());
         }
         else
         {
@@ -471,6 +585,21 @@ public partial class SettingsWindow : Window
             var (l, t) = _s.ClockPos!.Place(w, h, cw, usableH, edge);
             AddChip("Clock", l, t, w, h, new SolidColorBrush(Color.FromArgb(0x66, 0x50, 0x50, 0x5A)), round: false,
                 (nl, nt) => _s.ClockPos = WidgetPos.FromPlacement(nl, nt, w, h, cw, usableH));
+        }
+
+        foreach (var item in _s.Extras)
+        {
+            (double fw, double fh) = item.Kind switch
+            {
+                WidgetKind.Calendar => (0.13, 0.2),
+                WidgetKind.System => (0.13, 0.15),
+                WidgetKind.Countdown => (0.14, 0.1),
+                _ => (0.12, 0.08),
+            };
+            double w = cw * fw, h = ch * fh;
+            var (l, t) = item.Pos!.Place(w, h, cw, usableH, edge);
+            AddChip(item.Kind.ToString(), l, t, w, h, new SolidColorBrush(Color.FromArgb(0x66, 0x40, 0x40, 0x4A)), round: false,
+                (nl, nt) => item.Pos = WidgetPos.FromPlacement(nl, nt, w, h, cw, usableH));
         }
 
         void AddRect(double l, double t, double w, double h, Brush fill, string label)
