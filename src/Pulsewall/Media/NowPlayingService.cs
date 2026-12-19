@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Pulsewall.Core;
@@ -24,6 +24,8 @@ public sealed class NowPlayingService : IDisposable
     int _version;
     bool _disposed;
     string _lastKey = "";
+    long _keySince;
+    string _recheckKey = "";
     BitmapSource? _lastCover;
 
     /// <summary>Raised on the UI thread. Null means nothing is playing.</summary>
@@ -96,6 +98,10 @@ public sealed class NowPlayingService : IDisposable
     async Task RefreshAsync()
     {
         int version = Interlocked.Increment(ref _version);
+        // Skipping fires a burst of events, and apps publish the new cover a moment after the new title.
+        // Wait for the burst to settle so only the last refresh shows (no flicker between two covers).
+        await Task.Delay(250);
+        if (version != Volatile.Read(ref _version) || _disposed) return;
         TrackInfo? info = null;
         try
         {
@@ -113,10 +119,18 @@ public sealed class NowPlayingService : IDisposable
                         string artist = string.IsNullOrWhiteSpace(props.Artist) ? props.AlbumArtist ?? "" : props.Artist;
                         string key = $"{session.SourceAppUserModelId}|{props.Title}|{artist}";
                         BitmapSource? cover;
-                        if (key == _lastKey && _lastCover != null)
+                        bool fresh = Environment.TickCount64 - _keySince < 2500;
+                        if (key == _lastKey && _lastCover != null && !fresh)
                             cover = _lastCover; // same track, only play/pause changed
                         else
                         {
+                            if (key != _recheckKey)
+                            {
+                                _recheckKey = key;
+                                _keySince = Environment.TickCount64;
+                                // Look again shortly, in case the app was still showing the previous cover.
+                                _ = Task.Delay(1200).ContinueWith(_ => RefreshAsync(), TaskScheduler.Default);
+                            }
                             cover = await LoadCoverAsync(props.Thumbnail);
                             // Some apps publish the cover a moment after the title; don't cache a miss.
                             _lastKey = cover != null ? key : "";

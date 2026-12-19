@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -49,8 +49,7 @@ public partial class WallpaperWindow : Window
         Closed += (_, _) =>
         {
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
-            foreach (var p in _players.Values) p.Close();
-            _players.Clear();
+            ClosePinned();
         };
         SizeChanged += (_, _) => Relayout();
         DpiChanged += (_, _) => Relayout();
@@ -63,6 +62,16 @@ public partial class WallpaperWindow : Window
     {
         if (e.Category == UserPreferenceCategory.Desktop && _settings.Background == BackgroundMode.Wallpaper)
             Dispatcher.InvokeAsync(LoadWallpaper);
+    }
+
+    /// <summary>Closes the music player and launcher windows that belong to this wallpaper.</summary>
+    public void ClosePinned()
+    {
+        foreach (var p in _players.Values)
+        {
+            try { p.Close(); } catch { /* already gone */ }
+        }
+        _players.Clear();
     }
 
     public void ApplySettings(AppSettings settings)

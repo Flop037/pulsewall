@@ -1,4 +1,4 @@
-using System.Windows.Interop;
+﻿using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Pulsewall.Core;
@@ -191,6 +191,9 @@ public sealed class DesktopHost : IDisposable
     {
         foreach (var (window, _) in _windows)
         {
+            // The clickable widgets are their own windows: close them first, because Close() on a
+            // wallpaper window whose HWND died with Explorer can throw and leave them behind as duplicates.
+            window.ClosePinned();
             try { window.Close(); } catch { /* HWND may already be gone with Explorer */ }
         }
         _windows.Clear();

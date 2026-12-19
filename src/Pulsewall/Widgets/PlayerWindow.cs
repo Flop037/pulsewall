@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Pulsewall.Core;
@@ -46,6 +46,9 @@ public sealed class PlayerWindow : PinnedWindow
 
     public void SetTrack(TrackInfo? track)
     {
+        // Same song and the cover isn't loaded yet: keep the one showing instead of blanking it.
+        if (track is { Cover: null } && _track is { Cover: not null } && track.Title == _track.Title && track.Artist == _track.Artist)
+            track = track with { Cover = _track.Cover };
         _track = track;
         _title.Text = track?.Title ?? "Nothing playing";
         _artist.Text = track?.Artist ?? "Play something in Spotify, a browser or any player";
