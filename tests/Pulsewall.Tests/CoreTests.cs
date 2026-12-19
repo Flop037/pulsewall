@@ -126,6 +126,9 @@ public class BarSmootherTests
 
 public class AppSettingsTests
 {
+    public AppSettingsTests() =>
+        Log.PathName = Path.Combine(Path.GetTempPath(), "pulsewall-test-log.txt"); // keep the real app log clean
+
     [Fact]
     public void SaveLoad_RoundTrips()
     {

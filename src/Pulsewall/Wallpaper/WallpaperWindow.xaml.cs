@@ -87,7 +87,8 @@ public partial class WallpaperWindow : Window
                 img.BeginInit();
                 img.CacheOption = BitmapCacheOption.OnLoad;
                 img.StreamSource = fs;
-                img.DecodePixelWidth = Math.Max(1920, (int)SystemParameters.PrimaryScreenWidth * 2);
+                // Decode at the monitor's real pixel width: no per-frame rescaling of a huge bitmap.
+                img.DecodePixelWidth = System.Windows.Forms.Screen.PrimaryScreen?.Bounds.Width ?? 1920;
                 img.EndInit();
                 img.Freeze();
                 BackgroundImage.Source = img;

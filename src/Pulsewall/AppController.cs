@@ -27,6 +27,7 @@ public sealed class AppController : IDisposable
     TrackInfo? _track;
     float[] _raw = [];
     bool _rendering;
+    int _frames;
     double _lastFrame;
 
     public void Start()
@@ -64,6 +65,22 @@ public sealed class AppController : IDisposable
         };
         _wakeTimer.Start();
 
+        if (Environment.GetEnvironmentVariable("PULSEWALL_DIAG") == "1")
+        {
+            Log.Write($"diag renderTier={RenderCapability.Tier >> 16} cores={Environment.ProcessorCount}");
+            var diag = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            diag.Tick += (_, _) =>
+            {
+                var w = _host?.Window;
+                Log.Write($"diag rendering={_rendering} recentAudio={_analyzer.HasRecentAudio} samples={_analyzer.SamplesReceived} " +
+                          $"peak={_analyzer.RecentPeak:0.0000} raw={(_raw.Length > 0 ? _raw.Max() : 0):0.00} " +
+                          $"bars={(_smoother.Levels.Length > 0 ? _smoother.Levels.Max() : 0):0.00} frames={_frames} " +
+                          $"win={w?.ActualWidth:0}x{w?.ActualHeight:0} vis={w?.Bars.ActualWidth:0}x{w?.Bars.ActualHeight:0}");
+                _frames = 0;
+            };
+            diag.Start();
+        }
+
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); Save(); };
     }
@@ -85,6 +102,7 @@ public sealed class AppController : IDisposable
 
     void OnFrame(object? sender, EventArgs e)
     {
+        _frames++;
         double now = _clock.Elapsed.TotalSeconds;
         float dt = (float)(now - _lastFrame);
         _lastFrame = now;

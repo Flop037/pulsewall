@@ -45,18 +45,31 @@ public sealed class SpectrumAnalyzer
     /// <summary>True if samples arrived recently. WASAPI loopback sends nothing during silence.</summary>
     public bool HasRecentAudio => Clock() - Interlocked.Read(ref _lastSampleTick) < 150;
 
+    /// <summary>Diagnostics: total samples received and the loudest recent sample.</summary>
+    public long SamplesReceived { get; private set; }
+    public float RecentPeak { get; private set; }
+
     public void AddSamples(ReadOnlySpan<float> mono)
     {
         lock (_gate)
         {
+            float peak = 0;
             foreach (var s in mono)
             {
                 _ring[_writePos] = s;
                 _writePos = (_writePos + 1) & (FftSize - 1);
+                float a = Math.Abs(s);
+                if (a > peak) peak = a;
             }
-            Interlocked.Exchange(ref _lastSampleTick, Clock());
+            SamplesReceived += mono.Length;
+            RecentPeak = peak;
+            // Apps often keep an output stream open and send digital silence; that is not "audio".
+            if (peak > SilenceThreshold)
+                Interlocked.Exchange(ref _lastSampleTick, Clock());
         }
     }
+
+    public const float SilenceThreshold = 1e-4f;
 
     public void Reset()
     {
