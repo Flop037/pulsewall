@@ -945,10 +945,12 @@ public partial class SettingsWindow : Window
         }
     }
 
+    static ScreenChoice.Screen Info(WinForms.Screen x) => new(x.DeviceName, x.Primary, x.Bounds.Left, x.Bounds.Top);
+
     static (WinForms.Screen[] All, List<int> Chosen) ScreensNow(AppSettings s)
     {
         var all = WinForms.Screen.AllScreens;
-        var chosen = ScreenChoice.Select(all.Select(x => (x.DeviceName, x.Primary)).ToList(), s.Screens, s.Monitors);
+        var chosen = ScreenChoice.Select(all.Select(Info).ToList(), s.Screens, s.Monitors);
         return (all, chosen);
     }
 
@@ -985,8 +987,8 @@ public partial class SettingsWindow : Window
             box.Click += (_, _) => Set(() =>
             {
                 // Turn the implicit choice into an explicit list, then flip this screen.
-                var ids = chosen.Select(c => ScreenChoice.IdOf(all[c].DeviceName, all[c].Primary)).ToList();
-                var id = ScreenChoice.IdOf(sc.DeviceName, sc.Primary);
+                var ids = chosen.Select(c => ScreenChoice.IdOf(Info(all[c]))).ToList();
+                var id = ScreenChoice.IdOf(Info(sc));
                 if (ids.Contains(id)) { if (ids.Count > 1) ids.Remove(id); }
                 else ids.Add(id);
                 _s.Screens = ids;

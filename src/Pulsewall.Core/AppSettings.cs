@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Pulsewall.Core;
@@ -442,15 +442,28 @@ public static class ScreenChoice
 {
     public const string Primary = "primary";
 
-    public static string IdOf(string deviceName, bool isPrimary) => isPrimary ? Primary : deviceName;
+    /// <summary>
+    /// How a chosen screen is remembered: "primary" for the main screen, otherwise its position
+    /// ("at:-1920,0"). Windows renames screens (\\.\DISPLAY4 becomes \\.\DISPLAY8) when USB or
+    /// DisplayLink monitors wake up, but they stay where they are on the desk.
+    /// </summary>
+    public static string IdOf(Screen s) => s.IsPrimary ? Primary : $"at:{s.Left},{s.Top}";
+
+    public readonly record struct Screen(string DeviceName, bool IsPrimary, int Left, int Top);
+
+    /// <summary>Rewrites old device-name choices ("\\.\DISPLAY4") as positions while that screen still exists.</summary>
+    public static List<string> Upgrade(IReadOnlyList<Screen> screens, IReadOnlyCollection<string> chosen) =>
+        chosen.Select(id => screens.FirstOrDefault(s => !s.IsPrimary && s.DeviceName == id) is { DeviceName: not null } s ? IdOf(s) : id)
+              .Distinct().ToList();
 
     /// <summary>Indexes of the screens to cover; never empty while there is a screen.</summary>
-    public static List<int> Select(IReadOnlyList<(string DeviceName, bool IsPrimary)> screens, IReadOnlyCollection<string> chosen, MonitorMode legacy)
+    public static List<int> Select(IReadOnlyList<Screen> screens, IReadOnlyCollection<string> chosen, MonitorMode legacy)
     {
         var all = Enumerable.Range(0, screens.Count);
         List<int> picked = chosen.Count == 0
             ? (legacy == MonitorMode.All ? all.ToList() : all.Where(i => screens[i].IsPrimary).ToList())
-            : all.Where(i => chosen.Contains(IdOf(screens[i].DeviceName, screens[i].IsPrimary))).ToList();
+            // Older settings stored the device name; still honour it while it exists.
+            : all.Where(i => chosen.Contains(IdOf(screens[i])) || (!screens[i].IsPrimary && chosen.Contains(screens[i].DeviceName))).ToList();
         if (picked.Count == 0 && screens.Count > 0)
         {
             int primary = all.FirstOrDefault(i => screens[i].IsPrimary, 0);

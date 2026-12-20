@@ -1,4 +1,4 @@
-using Pulsewall.Core;
+﻿using Pulsewall.Core;
 
 namespace Pulsewall.Tests;
 
@@ -347,7 +347,7 @@ public class V3SettingsTests
         Assert.Equal(1040 - 150 - 24, top);
     }
 
-    static readonly List<(string, bool)> TwoScreens = [(@"\\.\DISPLAY1", false), (@"\\.\DISPLAY2", true)];
+    static readonly List<ScreenChoice.Screen> TwoScreens = [new(@"\\.\DISPLAY1", false, -1920, 0), new(@"\\.\DISPLAY2", true, 0, 0)];
 
     [Fact]
     public void ScreenChoice_EmptyFollowsOldMode()
@@ -359,7 +359,7 @@ public class V3SettingsTests
     [Fact]
     public void ScreenChoice_PrimaryIdSurvivesRenumbering()
     {
-        List<(string, bool)> renumbered = [(@"\\.\DISPLAY7", true), (@"\\.\DISPLAY8", false)];
+        List<ScreenChoice.Screen> renumbered = [new(@"\\.\DISPLAY7", true, 0, 0), new(@"\\.\DISPLAY8", false, -1920, 0)];
         Assert.Equal([0], ScreenChoice.Select(renumbered, ["primary"], MonitorMode.All));
     }
 
@@ -367,8 +367,24 @@ public class V3SettingsTests
     public void ScreenChoice_SecondScreenOnly_AndFallsBackWhenItIsGone()
     {
         Assert.Equal([0], ScreenChoice.Select(TwoScreens, [@"\\.\DISPLAY1"], MonitorMode.Primary));
-        List<(string, bool)> unplugged = [(@"\\.\DISPLAY2", true)];
+        List<ScreenChoice.Screen> unplugged = [new(@"\\.\DISPLAY2", true, 0, 0)];
         Assert.Equal([0], ScreenChoice.Select(unplugged, [@"\\.\DISPLAY1"], MonitorMode.Primary));
+    }
+
+    [Fact]
+    public void ScreenChoice_SideScreenSurvivesRenaming()
+    {
+        // Chosen as the left screen; Windows later renames it from DISPLAY1 to DISPLAY8.
+        var id = ScreenChoice.IdOf(TwoScreens[0]);
+        List<ScreenChoice.Screen> renamed = [new(@"\\.\DISPLAY8", false, -1920, 0), new(@"\\.\DISPLAY9", true, 0, 0)];
+        Assert.Equal([0], ScreenChoice.Select(renamed, [id], MonitorMode.Primary));
+    }
+
+    [Fact]
+    public void ScreenChoice_UpgradesOldDeviceNames()
+    {
+        Assert.Equal(["at:-1920,0", "primary"], ScreenChoice.Upgrade(TwoScreens, [@"\\.\DISPLAY1", "primary"]));
+        Assert.Equal([@"\\.\DISPLAY5"], ScreenChoice.Upgrade(TwoScreens, [@"\\.\DISPLAY5"])); // gone: left alone
     }
 }
 

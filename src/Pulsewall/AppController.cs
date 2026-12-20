@@ -51,6 +51,8 @@ public sealed class AppController : IDisposable
     public void Start()
     {
         _settings = AppSettings.Load(_settingsPath);
+        _settings.Screens = ScreenChoice.Upgrade(System.Windows.Forms.Screen.AllScreens
+            .Select(x => new ScreenChoice.Screen(x.DeviceName, x.Primary, x.Bounds.Left, x.Bounds.Top)).ToList(), _settings.Screens);
         // The registry is the truth for autostart (the user may have changed it in Task Manager).
         _settings.StartWithWindows = Autostart.IsEnabled();
         _lastAutostart = _settings.StartWithWindows;

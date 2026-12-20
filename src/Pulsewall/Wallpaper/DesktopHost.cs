@@ -55,7 +55,7 @@ public sealed class DesktopHost : IDisposable
     static WinForms.Screen[] Selected(IReadOnlyCollection<string> chosen, MonitorMode legacy)
     {
         var all = WinForms.Screen.AllScreens;
-        var info = all.Select(s => (s.DeviceName, s.Primary)).ToList();
+        var info = all.Select(s => new ScreenChoice.Screen(s.DeviceName, s.Primary, s.Bounds.Left, s.Bounds.Top)).ToList();
         return ScreenChoice.Select(info, chosen, legacy).Select(i => all[i]).ToArray();
     }
 
