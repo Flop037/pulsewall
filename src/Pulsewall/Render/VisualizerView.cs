@@ -391,13 +391,14 @@ public sealed class VisualizerView : FrameworkElement
     /// </summary>
     // Orb state: a slow bass average to spot hits against, the hit envelope, the spin, and shockwave rings.
     double _orbBassAvg, _orbKick, _orbSwell, _orbSpin, _orbEnergy, _orbLastT;
-    // Smoothed bulge per point and layer, so the blob breathes with the music instead of jittering every frame.
-    readonly double[] _orbShape = new double[36];
+    double _orbMids, _orbHighs;
+
+    static void Ease(ref double value, double target, double dt, double up, double down) =>
+        value += (target - value) * Math.Min(1, dt * (target > value ? up : down));
     readonly List<(double Born, double Strength)> _orbWaves = [];
 
     void RenderOrb(DrawingContext dc)
     {
-        const int points = 12;
         double size = Math.Min(ActualWidth, ActualHeight), max = size / 2;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
         double t = Now();
@@ -431,29 +432,33 @@ public sealed class VisualizerView : FrameworkElement
         }
 
         double swell = 1 + _orbSwell * 0.24;
+        // Smoothed bands: rise quickly, settle slowly, so the shape breathes instead of twitching.
+        Ease(ref _orbMids, mids, dt, 6, 1.5);
+        Ease(ref _orbHighs, highs, dt, 6, 1.5);
+        const int pts = 48;
         for (int layer = 0; layer < 3; layer++)
         {
-            double baseR = max * (0.44 - layer * 0.1) * swell;
-            double spin = _orbSpin * (1 + 0.25 * layer) * (layer % 2 == 0 ? 1 : -1) + layer * 0.7;
-            double wobbleAmp = max * (0.012 + 0.03 * _orbEnergy);
-            var pts = new Point[points];
-            for (int k = 0; k < points; k++)
+            double baseR = max * (0.44 - layer * 0.1) * swell + max * 0.12 * Math.Pow(_orbEnergy, 0.8);
+            // A round body with two soft lobes (2 and 3 per turn). The music sets how deep they are; their
+            // angle only drifts, so nothing jumps around the outline.
+            double drift = _orbSpin * (layer % 2 == 0 ? 1 : -0.7) + layer * 1.3;
+            double a2 = max * (0.015 + 0.07 * _orbMids);
+            double a3 = max * (0.01 + 0.05 * _orbSwell + 0.03 * _orbHighs);
+            double breathe = Math.Sin(t * 0.6 + layer * 2.1) * max * 0.012;
+            var points = new Point[pts];
+            for (int k = 0; k < pts; k++)
             {
-                // Each point listens to one slice of the spectrum; layers are offset so they bulge in different places.
-                int slice = (k + layer * 4) % points;
-                double level = Average((double)slice / points, (double)(slice + 1) / points);
-                // Swell quickly to a louder level, sink back slowly.
-                ref double shape = ref _orbShape[layer * points + k];
-                shape += (level - shape) * Math.Min(1, dt * (level > shape ? 9 : 2.5));
-                double wobble = Math.Sin(t * (0.8 + 0.9 * _orbEnergy) + k * 1.9 + layer * 2.3) * wobbleAmp;
-                double r = baseR + Math.Pow(shape, 0.8) * max * 0.3 + wobble;
-                pts[k] = Polar(c, Math.Min(r, max - 2), spin + k * 2 * Math.PI / points);
+                double th = k * 2 * Math.PI / pts;
+                double r = baseR + breathe
+                    + a2 * Math.Sin(2 * th + drift + Math.Sin(t * 0.23 + layer) * 0.6)
+                    + a3 * Math.Sin(3 * th - drift * 0.8 + layer * 2.0);
+                points[k] = Polar(c, Math.Min(r, max - 2), th);
             }
             var g = new StreamGeometry();
             using (var ctx = g.Open())
             {
-                ctx.BeginFigure(pts[0], true, true);
-                AddSmoothCurve(ctx, pts, closed: true);
+                ctx.BeginFigure(points[0], true, true);
+                AddSmoothCurve(ctx, points, closed: true);
             }
             g.Freeze();
             dc.PushOpacity(0.75 + 0.25 * Math.Min(1, _orbEnergy * 2 + _orbKick));

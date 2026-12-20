@@ -147,18 +147,21 @@ static class Program
 
         var proc = Process.Start(new ProcessStartInfo(ffmpeg,
             $"-y -loglevel error -f rawvideo -pix_fmt bgra -s {W}x{H} -r {Fps} -i - -i \"{wav}\" " +
-            $"-c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart \"{Path.Combine(outDir, "pulsewall-demo.mp4")}\"")
+            $"-c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart \"{Path.Combine(outDir, string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PULSEWALL_DEMO_ONLY")) ? "pulsewall-demo.mp4" : "only.mp4")}\"")
         { RedirectStandardInput = true, UseShellExecute = false })!;
         var input = proc.StandardInput.BaseStream;
 
         var scenes = Scenes();
+        // PULSEWALL_DEMO_ONLY=orb renders just that scene, for 8 seconds, to check how one style moves.
+        var only = Environment.GetEnvironmentVariable("PULSEWALL_DEMO_ONLY");
+        if (!string.IsNullOrEmpty(only)) scenes = [scenes.First(x => x.Shot == only) with { Start = 0 }];
         int sceneIndex = -1, fed = 0;
         float[] raw = [];
         var rtb = new RenderTargetBitmap(W, H, 96, 96, PixelFormats.Pbgra32);
         var pixels = new byte[W * H * 4];
         var clocks = new List<(AnimationClock Clock, TimeSpan Start)>();
         double sceneStart = 0;
-        int frames = (int)(Length * Fps);
+        int frames = (int)((string.IsNullOrEmpty(only) ? Length : 8) * Fps);
 
         for (int f = 0; f < frames; f++)
         {
